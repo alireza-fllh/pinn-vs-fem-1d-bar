@@ -18,37 +18,38 @@ def l2_error(u_pred: np.ndarray, u_ref: np.ndarray) -> float:
     return float(np.sqrt(np.mean((u_pred - u_ref) ** 2)))
 
 
+KINDS = ("dirichlet", "neumann", "robin")
+
+
 @dataclass
 class BCSpec:
     """
-    Boundary condition specification for 1D elastic bar problems.
+    Boundary condition at one end of the bar, x_b in {0, L}.
 
-    Supports three types of boundary conditions:
-    - Dirichlet: u = prescribed_value
-    - Neumann: EA*du/dx = prescribed_traction
-    - Robin: alpha*u + beta*EA*du/dx = g (mixed condition)
+    All conditions are written in terms of the axial force N = EA u' (positive in
+    tension), with the same sign convention at both ends:
 
-    Args:
-        kind: Boundary condition type ("dirichlet", "neumann", "robin")
-        u: Prescribed displacement value (for Dirichlet BC)
-        P: Prescribed traction EA*du/dx (for Neumann BC)
-        alpha: Coefficient for displacement term (for Robin BC)
-        beta: Coefficient for traction term (for Robin BC, typically 1.0)
-        g: Right-hand side value (for Robin BC)
+    - Dirichlet: u(x_b) = u
+    - Neumann:   N(x_b) = P
+    - Robin:     alpha u(x_b) + beta N(x_b) = g
+
+    A tip load pulling the right end in +x is P > 0. A wall spring of stiffness
+    k > 0 is alpha = +k at x = L but alpha = -k at x = 0 (there the spring force
+    balances N(0) = k u(0)). beta = 0 reduces Robin to Dirichlet u = g / alpha.
 
     Examples:
-        >>> # Fixed displacement at left end
-        >>> bc_left = BCSpec(kind="dirichlet", u=0.0)
-        >>>
-        >>> # Applied traction at right end
-        >>> bc_right = BCSpec(kind="neumann", P=100.0)
-        >>>
-        >>> # Spring support: k*u + EA*du/dx = 0
-        >>> bc_spring = BCSpec(kind="robin", alpha=k, beta=1.0, g=0.0)
+        >>> BCSpec(kind="dirichlet", u=0.0)          # clamped end
+        >>> BCSpec(kind="neumann", P=1.0)            # tip load at x = L
+        >>> BCSpec(kind="robin", alpha=k)            # wall spring at x = L
+        >>> BCSpec(kind="robin", alpha=-k)           # wall spring at x = 0
     """
-    kind: str                       # "dirichlet" | "neumann" | "robin"
-    u: float = 0.0                  # for dirichlet
-    P: float = 0.0                  # for neumann: EA*u' = P
-    alpha: float = 0.0              # for robin
-    beta: float = 0.0               # for robin (usually 1.0)
-    g: float = 0.0                  # for robin: alpha*u + beta*EA*u' = g
+    kind: str
+    u: float = 0.0
+    P: float = 0.0
+    alpha: float = 0.0
+    beta: float = 1.0
+    g: float = 0.0
+
+    def __post_init__(self):
+        if self.kind not in KINDS:
+            raise ValueError(f"Unknown BC kind {self.kind!r}; choose from {KINDS}")

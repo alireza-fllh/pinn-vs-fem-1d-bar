@@ -1,5 +1,6 @@
 """FEM solver: output contract and closed-form solutions of the 1D bar (E = A = 1, L = 1)."""
 import numpy as np
+import pytest
 
 from src.core import FEMConfig, solve_1d_bar, BCSpec
 
@@ -69,9 +70,29 @@ def test_robin_with_beta_not_one():
 
 
 def test_robin_with_beta_zero_is_dirichlet():
-    """u(0) = 0, 2 u(1) = 1 (BCSpec default beta = 0)  ->  u = x / 2"""
-    x, u = _solve(ZERO, BCSpec(kind="dirichlet", u=0.0), BCSpec(kind="robin", alpha=2.0, g=1.0))
+    """u(0) = 0, 2 u(1) = 1  ->  u = x / 2"""
+    x, u = _solve(ZERO, BCSpec(kind="dirichlet", u=0.0),
+                  BCSpec(kind="robin", alpha=2.0, beta=0.0, g=1.0))
     assert np.allclose(u, x / 2.0, atol=1e-12)
+
+
+def test_robin_beta_defaults_to_one():
+    """alpha u + EA u' = g is the default Robin form (same problem as test_robin_on_the_right_end)."""
+    x, u = _solve(ZERO, BCSpec(kind="dirichlet", u=0.0), BCSpec(kind="robin", alpha=2.0, g=1.0))
+    assert np.allclose(u, x / 3.0, atol=1e-12)
+
+
+def test_spring_support_on_the_left_end_uses_negative_alpha():
+    """Wall-spring (stiffness k) at x=0, tip load P at x=1. The spring carries the
+    axial force, N(0) = EA u'(0) = k u(0)  ->  alpha = -k, and u = P/k + P x."""
+    k, P = 2.0, 0.6
+    x, u = _solve(ZERO, BCSpec(kind="robin", alpha=-k, g=0.0), BCSpec(kind="neumann", P=P))
+    assert np.allclose(u, P / k + P * x, atol=1e-12)
+
+
+def test_unknown_bc_kind_is_rejected():
+    with pytest.raises(ValueError, match="neumann"):
+        BCSpec(kind="nuemann", P=1.0)
 
 
 def test_nonzero_dirichlet_on_both_ends():
