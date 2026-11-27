@@ -51,6 +51,23 @@ def test_load_is_per_unit_length_with_varying_area():
     assert np.max(np.abs(u - u_exact)) < 1e-5  # O(h^2) discretisation error ~3.5e-6 at h = 1e-2
 
 
+@pytest.mark.parametrize("N", [40, 41])
+def test_material_interface_is_resolved_for_any_N(N):
+    """E = 1 | 3 with a jump at x = 0.5, tip load P = 1: N = 1 everywhere, so u is
+    piecewise linear with a kink at 0.5 -- linear elements are nodally exact iff a node sits there."""
+    E = lambda x: np.where(x < 0.5, 1.0, 3.0)
+    cfg = FEMConfig(N=N, E_fn=E, interfaces=(0.5,))
+    x, u = solve_1d_bar(cfg, BCSpec(kind="dirichlet", u=0.0), BCSpec(kind="neumann", P=1.0))
+    assert len(x) == N + 1 and np.any(x == 0.5)
+    assert np.allclose(u, np.where(x < 0.5, x, 0.5 + (x - 0.5) / 3.0), atol=1e-12)
+
+
+@pytest.mark.parametrize("xb", [0.0, 1.0, 1.5])
+def test_interface_must_lie_inside_the_bar(xb):
+    with pytest.raises(ValueError, match="interface"):
+        solve_1d_bar(FEMConfig(interfaces=(xb,)), BCSpec(kind="dirichlet"), BCSpec(kind="neumann"))
+
+
 def test_neumann_on_the_left_end():
     """EA u'(0) = P, u(1) = 0  ->  u = P (x - 1)"""
     x, u = _solve(ZERO, BCSpec(kind="neumann", P=0.6), BCSpec(kind="dirichlet", u=0.0))

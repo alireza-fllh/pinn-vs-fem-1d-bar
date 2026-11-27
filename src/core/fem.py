@@ -28,17 +28,22 @@ class FEMConfig:
         E_fn: Young's modulus E(x). Default: constant 1.0
         A_fn: Cross-sectional area A(x). Default: constant 1.0
         body_force_fn: Distributed axial load f(x), force per unit length. Default: zero
+        interfaces: Points in (0, L) where E or A jump; each gets a mesh node.
     """
     L: float = 1.0
     N: int = 40
     E_fn: Optional[Callable[[np.ndarray], np.ndarray]] = None
     A_fn: Optional[Callable[[np.ndarray], np.ndarray]] = None
     body_force_fn: Optional[Callable[[np.ndarray], np.ndarray]] = None
+    interfaces: tuple[float, ...] = ()
 
 
 def solve_1d_bar(cfg: FEMConfig, bc_left: BCSpec, bc_right: BCSpec):
     """
     Solve 1D elastic bar using linear finite elements.
+
+    The mesh is uniform, except that the interior node nearest to each material
+    interface is moved onto it, so no element straddles a jump in E*A.
 
     Args:
         cfg: FEM configuration
@@ -51,7 +56,10 @@ def solve_1d_bar(cfg: FEMConfig, bc_left: BCSpec, bc_right: BCSpec):
     """
     L, N = cfg.L, cfg.N
     x = np.linspace(0.0, L, N + 1)
-    h = L / N
+    for xb in cfg.interfaces:
+        if not 0.0 < xb < L:
+            raise ValueError(f"interface {xb} must lie strictly inside (0, {L})")
+        x[1 + np.argmin(np.abs(x[1:-1] - xb))] = xb
     E_fn = cfg.E_fn or (lambda xx: np.ones_like(xx))
     A_fn = cfg.A_fn or (lambda xx: np.ones_like(xx))
     f_fn = cfg.body_force_fn or (lambda xx: np.zeros_like(xx))
@@ -62,7 +70,7 @@ def solve_1d_bar(cfg: FEMConfig, bc_left: BCSpec, bc_right: BCSpec):
     # assembly (midpoint)
     for e in range(N):
         xL, xR = x[e], x[e+1]
-        xm = 0.5 * (xL + xR)
+        xm, h = 0.5 * (xL + xR), xR - xL
         EA_m = E_fn(np.array([xm]))[0] * A_fn(np.array([xm]))[0]
         k_local = (EA_m / h) * np.array([[1, -1], [-1, 1]])
         dofs = [e, e+1]

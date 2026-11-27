@@ -98,7 +98,7 @@ def main():
     print(f"[FEM] BCs: left={bc_left} | right={bc_right}")
 
     cfg = FEMConfig(
-        L=case.L, N=args.elements,
+        L=case.L, N=args.elements, interfaces=case.interfaces,
         E_fn=case.E, A_fn=case.A, body_force_fn=case.f,
     )
 
