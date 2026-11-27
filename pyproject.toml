@@ -17,7 +17,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest"]
+dev = ["pytest>=9"]  # native `strict` option
 
 [tool.setuptools.packages.find]
 include = ["src*"]  # ship src as one package, not src-layout
@@ -29,3 +29,5 @@ line-length = 100
 [tool.pytest.ini_options]
 pythonpath = ["."]
 testpaths = ["tests"]
+strict = true
+markers = ["slow: long-running test (e.g. trains a network); skipped unless --runslow"]

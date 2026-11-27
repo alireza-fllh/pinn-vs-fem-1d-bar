@@ -1,4 +1,4 @@
-"""FEM against closed-form solutions of the 1D bar (E = A = 1, L = 1)."""
+"""FEM solver: output contract and closed-form solutions of the 1D bar (E = A = 1, L = 1)."""
 import numpy as np
 
 from src.core import FEMConfig, solve_1d_bar, BCSpec
@@ -15,6 +15,18 @@ def ZERO(x):
 def _solve(f, bc_left, bc_right, N=40):
     cfg = FEMConfig(N=N, E_fn=ONE, A_fn=ONE, body_force_fn=f)
     return solve_1d_bar(cfg, bc_left, bc_right)
+
+
+def test_returns_nodal_arrays():
+    """N elements -> N+1 nodes spanning [0, L]."""
+    x, u = _solve(ONE, BCSpec(kind="dirichlet", u=0.0), BCSpec(kind="neumann", P=0.0), N=10)
+    assert x.shape == u.shape == (11,)
+    assert x[0] == 0.0 and x[-1] == 1.0
+
+
+def test_zero_load_gives_zero_displacement():
+    x, u = _solve(ZERO, BCSpec(kind="dirichlet", u=0.0), BCSpec(kind="neumann", P=0.0))
+    assert np.allclose(u, 0.0, atol=1e-12)
 
 
 def test_tip_load_is_linear():
@@ -72,10 +84,3 @@ def test_nonzero_dirichlet_with_tip_load():
     """u(0) = 1, EA u'(1) = P  ->  u = 1 + P x"""
     x, u = _solve(ZERO, BCSpec(kind="dirichlet", u=1.0), BCSpec(kind="neumann", P=0.6))
     assert np.allclose(u, 1.0 + 0.6 * x, atol=1e-12)
-
-
-if __name__ == "__main__":
-    for name, fn in list(globals().items()):
-        if name.startswith("test_"):
-            fn()
-    print("✅ FEM analytic tests passed.")

@@ -1,4 +1,4 @@
-.PHONY: help setup example inrange extrap hero sweep format test clean
+.PHONY: help setup example inrange extrap hero sweep format test test-all clean
 
 # --------- User knobs (override at CLI: make inrange CFG=examples/xyz.yaml) ----------
 PY      ?= python
@@ -12,7 +12,9 @@ help:
 	@echo "  make extrap                             # tip load, P=1.20 (uses examples/tip_load_extrapolate.yaml)"
 	@echo "  make hero OUT=<run_dir> CASE=<case>     # build 2x2 hero figure for a run dir"
 	@echo "  make sweep                              # run metrics sweep (writes data/outputs/metrics.csv)"
-	@echo "  make setup | format | test | clean      # dev utilities"
+	@echo "  make test                               # fast tests (what CI runs)"
+	@echo "  make test-all                           # also slow training tests"
+	@echo "  make setup | format | clean             # dev utilities"
 
 # --------- Install project in editable mode ----------
 setup:
@@ -54,6 +56,9 @@ format:
 
 test:
 	$(PY) -m pytest -q
+
+test-all:
+	$(PY) -m pytest -q --runslow
 
 clean:
 	rm -rf data/outputs/*/*.png data/outputs/*/*.svg
