@@ -16,7 +16,7 @@ from typing import List, Tuple
 import numpy as np
 import torch
 
-from src.core import BCSpec, FEMConfig, PINNConfig, PINNTrainer, solve_1d_bar, get_case_config
+from src.core import BCSpec, FEMConfig, PINNConfig, PINNTrainer, get_case, solve_1d_bar
 from src.training import BBConfig, BBNet, train_bb
 
 from .data_gen import gen_dataset
@@ -96,10 +96,10 @@ def train_eval_pinn(P_eval: float, seed:int, epochs:int, w_bc:float, lr:float, n
     outdir.mkdir(parents=True, exist_ok=True)
 
     # PINN setup for tip_load with Dirichlet(0) at x=0 and Neumann(P_eval) at x=L
-    E_fn, A_fn, f_fn, _ = get_case_config("tip_load")
+    case = get_case("tip_load")
     cfg = PINNConfig(case="tip_load", epochs=epochs, w_bc=w_bc, lr=lr,
                      n_collocations=n_col, normalize_x=True, normalize_u=True, seed=seed)
-    trainer = PINNTrainer(cfg, E_fn=E_fn, A_fn=A_fn, f_fn=f_fn,
+    trainer = PINNTrainer(cfg, E_fn=case.E, A_fn=case.A, f_fn=case.f,
                           bc_left=BCSpec(kind="dirichlet", u=0.0),
                           bc_right=BCSpec(kind="neumann", P=P_eval))
 

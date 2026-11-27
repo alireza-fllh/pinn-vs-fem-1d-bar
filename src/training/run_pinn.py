@@ -15,7 +15,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from src.core import BCSpec, PINNConfig, PINNTrainer, get_case_config
+from src.core import CASES, BCSpec, PINNConfig, PINNTrainer, get_case
 
 
 def bc_from_args(side: str, args: argparse.Namespace) -> BCSpec:
@@ -57,7 +57,7 @@ def main():
     predictions and training history for analysis and visualization.
     """
     ap = argparse.ArgumentParser()
-    ap.add_argument("--case", choices=["body_force", "tip_load", "hetero"], default="body_force")
+    ap.add_argument("--case", choices=sorted(CASES), default="body_force")
     ap.add_argument("--epochs", type=int, default=10000)
     ap.add_argument("--w_bc", type=float, default=50.0)
 
@@ -86,9 +86,8 @@ def main():
     ap.add_argument("--out", type=str, default="data/outputs")
     args = ap.parse_args()
 
-    # Get case configuration from physics module
-    E_fn, A_fn, f_fn, P_default = get_case_config(args.case)
-    default_right = ("neumann", P_default)
+    case = get_case(args.case)
+    default_right = ("neumann", case.P_default)
 
     if args.right_type is None:
         args.right_type = default_right[0]
@@ -103,7 +102,7 @@ def main():
         case=args.case, epochs=args.epochs, w_bc=args.w_bc,
         normalize_x=args.normalize_x, normalize_u=args.normalize_u
     )
-    trainer = PINNTrainer(cfg, E_fn=E_fn, A_fn=A_fn, f_fn=f_fn, bc_left=bc_left, bc_right=bc_right)
+    trainer = PINNTrainer(cfg, E_fn=case.E, A_fn=case.A, f_fn=case.f, bc_left=bc_left, bc_right=bc_right)
 
     outdir = Path(args.out)
     outdir.mkdir(parents=True, exist_ok=True)

@@ -13,9 +13,8 @@ import argparse
 from pathlib import Path
 
 import numpy as np
-import torch
 
-from src.core import BCSpec, FEMConfig, solve_1d_bar, get_case_config
+from src.core import CASES, BCSpec, FEMConfig, get_case, solve_1d_bar
 
 
 def bc_from_args(side: str, args: argparse.Namespace) -> BCSpec:
@@ -60,7 +59,7 @@ def main():
     suitable for comparison with other solution methods.
     """
     ap = argparse.ArgumentParser()
-    ap.add_argument("--case", choices=["body_force", "tip_load", "hetero"], default="body_force")
+    ap.add_argument("--case", choices=sorted(CASES), default="body_force")
     ap.add_argument("--elements", type=int, default=40)
 
     # --- BCs (same interface for both ends) ---
@@ -84,14 +83,8 @@ def main():
     ap.add_argument("--out", type=str, default="data/outputs")
     args = ap.parse_args()
 
-    # Get case configuration and convert to numpy functions
-    E_fn_torch, A_fn_torch, f_fn_torch, P_default = get_case_config(args.case)
-
-    # Convert torch functions to numpy for FEM
-    E_fn = lambda x: E_fn_torch(torch.from_numpy(x)).numpy()
-    A_fn = lambda x: A_fn_torch(torch.from_numpy(x)).numpy()
-    f_fn = lambda x: f_fn_torch(torch.from_numpy(x)).numpy()
-    default_right = ("neumann", P_default)
+    case = get_case(args.case)
+    default_right = ("neumann", case.P_default)
 
     # Default right BC by case unless user overrides type/PL
     if args.right_type is None:
@@ -105,8 +98,8 @@ def main():
     print(f"[FEM] BCs: left={bc_left} | right={bc_right}")
 
     cfg = FEMConfig(
-        N=args.elements,
-        E_fn=E_fn, A_fn=A_fn, body_force_fn=f_fn,
+        L=case.L, N=args.elements,
+        E_fn=case.E, A_fn=case.A, body_force_fn=case.f,
     )
 
     x, u = solve_1d_bar(cfg, bc_left=bc_left, bc_right=bc_right)
