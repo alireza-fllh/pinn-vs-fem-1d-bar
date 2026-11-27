@@ -1,7 +1,7 @@
 """
 Utility functions and data structures for 1D elastic bar solvers.
 
-Provides error metrics and boundary condition specifications used by both
+Provides the error metric and boundary condition specifications used by both
 FEM and PINN implementations.
 
 Author: Alireza Fallahnejad
@@ -14,8 +14,18 @@ from dataclasses import dataclass
 import numpy as np
 
 
-def l2_error(u_pred: np.ndarray, u_ref: np.ndarray) -> float:
-    return float(np.sqrt(np.mean((u_pred - u_ref) ** 2)))
+def relative_l2(x, u, x_ref, u_ref) -> float:
+    """Relative L2 error ||u - u_ref|| / ||u_ref|| over the prediction grid x.
+
+    The reference is linearly interpolated onto x (exact for FEM nodal solutions of
+    linear elements); both norms use the trapezoid rule on x.
+    """
+    x, u = np.asarray(x, float).ravel(), np.asarray(u, float).ravel()
+    ref = np.interp(x, np.asarray(x_ref, float).ravel(), np.asarray(u_ref, float).ravel())
+    norm_ref = np.sqrt(np.trapezoid(ref**2, x))
+    if norm_ref == 0.0:
+        raise ValueError("Reference solution is zero: the relative error is undefined")
+    return float(np.sqrt(np.trapezoid((u - ref) ** 2, x)) / norm_ref)
 
 
 KINDS = ("dirichlet", "neumann", "robin")

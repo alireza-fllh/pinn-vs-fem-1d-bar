@@ -17,7 +17,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import torch
 
-from src.core import BCSpec, FEMConfig, solve_1d_bar
+from src.core import BCSpec, FEMConfig, relative_l2, solve_1d_bar
 from src.training import load_bb
 
 
@@ -79,15 +79,15 @@ def compare_one(P: float, bb_model: str, pinn_log: str | None, outdir: str):
         outdir: Output directory for plots
 
     Returns:
-        Tuple of (l2_error_bb, l2_error_pinn)
+        Tuple of relative L2 errors (BB, PINN)
     """
     xf, uf = fem_ref(P)
     xb, ub = bb_pred(bb_model, P)
-    l2_bb = float(np.sqrt(np.mean((np.interp(xb, xf, uf) - ub)**2)))
+    l2_bb = relative_l2(xb, ub, xf, uf)
 
     if pinn_log:
         xp, up = pinn_from_log(pinn_log)
-        l2_pinn = float(np.sqrt(np.mean((np.interp(xp, xf, uf) - up)**2)))
+        l2_pinn = relative_l2(xp, up, xf, uf)
     else:
         xp = up = None; l2_pinn = None
 
@@ -95,9 +95,9 @@ def compare_one(P: float, bb_model: str, pinn_log: str | None, outdir: str):
     Path(outdir).mkdir(parents=True, exist_ok=True)
     plt.figure()
     plt.plot(xf, uf, label="FEM")
-    plt.plot(xb, ub, "--", label=f"BB (L2={l2_bb:.2e})")
+    plt.plot(xb, ub, "--", label=f"BB (rel. L2={l2_bb:.2e})")
     if pinn_log:
-        plt.plot(xp, up, ":", label=f"PINN (L2={l2_pinn:.2e})")
+        plt.plot(xp, up, ":", label=f"PINN (rel. L2={l2_pinn:.2e})")
     plt.xlabel("x"); plt.ylabel("u(x)")
     plt.title(f"Comparison at P={P:.2f}")
     plt.legend(); plt.tight_layout()
@@ -125,7 +125,7 @@ def main():
 
     # CSV
     csv = Path(args.out) / "compare_bb_pinn.csv"
-    np.savetxt(csv, np.array(results), delimiter=",", header="P,L2_BB,L2_PINN", comments="")
+    np.savetxt(csv, np.array(results), delimiter=",", header="P,rel_L2_BB,rel_L2_PINN", comments="")
     print(f"[compare] saved CSV to {csv}")
 
 if __name__ == "__main__":

@@ -12,6 +12,8 @@ from pathlib import Path
 
 import matplotlib.pyplot as plt
 
+from src.core import relative_l2
+
 # --- style (robust relative load) ---
 STYLE = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", "..", "assets", "figstyle.mplstyle"))
 if os.path.exists(STYLE): plt.style.use(STYLE)
@@ -40,10 +42,6 @@ def _load_bb(log_npz):
     losses = d["losses"] if "losses" in d else None
     return x, u, losses
 
-def _l2(x_ref, u_ref, x_pred, u_pred):
-    up = np.interp(x_pred, x_ref, u_ref)
-    return float(np.sqrt(np.mean((u_pred - up)**2)))
-
 def _savefig_all(stem: Path):
     stem.parent.mkdir(parents=True, exist_ok=True)
     plt.savefig(stem.with_suffix(".png"), dpi=240)
@@ -60,7 +58,7 @@ def _reliability_from_csv(csv_path):
     subset = arr[m]
     stats = {}
     for model in ["BB","PINN"]:
-        vals = [float(r["L2"]) for r in subset if r["model"]==model]
+        vals = [float(r["rel_L2"]) for r in subset if r["model"]==model]
         if vals:
             stats[model] = (np.mean(vals), np.std(vals))
     return (Mstar, sstar, stats)
@@ -72,8 +70,8 @@ def make_hero(in_fem, in_pinn, in_bb, ex_fem=None, ex_pinn=None, ex_bb=None,
     xf_in, uf_in = _load_fem(in_fem)
     xp_in, up_in, lp_in = _load_pinn(in_pinn)
     xb_in, ub_in, lb_in = _load_bb(in_bb)
-    l2p_in = _l2(xf_in, uf_in, xp_in, up_in)
-    l2b_in = _l2(xf_in, uf_in, xb_in, ub_in)
+    l2p_in = relative_l2(xp_in, up_in, xf_in, uf_in)
+    l2b_in = relative_l2(xb_in, ub_in, xf_in, uf_in)
 
     # --- Panel B: extrapolation (optional) ---
     have_ex = ex_fem and ex_pinn and ex_bb and all(os.path.exists(p) for p in [ex_fem, ex_pinn, ex_bb])
@@ -81,8 +79,8 @@ def make_hero(in_fem, in_pinn, in_bb, ex_fem=None, ex_pinn=None, ex_bb=None,
         xf_ex, uf_ex = _load_fem(ex_fem)
         xp_ex, up_ex, lp_ex = _load_pinn(ex_pinn)
         xb_ex, ub_ex, lb_ex = _load_bb(ex_bb)
-        l2p_ex = _l2(xf_ex, uf_ex, xp_ex, up_ex)
-        l2b_ex = _l2(xf_ex, uf_ex, xb_ex, ub_ex)
+        l2p_ex = relative_l2(xp_ex, up_ex, xf_ex, uf_ex)
+        l2b_ex = relative_l2(xb_ex, ub_ex, xf_ex, uf_ex)
 
     # --- Panel C: losses (if available) ---
     # prefer in‑range logs
@@ -99,8 +97,8 @@ def make_hero(in_fem, in_pinn, in_bb, ex_fem=None, ex_pinn=None, ex_bb=None,
     # A) In‑range
     ax = axs[0,0]
     ax.plot(xf_in, uf_in,  c="gray", lw=2.8, alpha=0.85, label="FEM")
-    ax.plot(xp_in, up_in, color='blue', marker='o', markersize=2.6, markerfacecolor='white', markeredgecolor='blue', markeredgewidth=0.65, linewidth=0, alpha=1.0, markevery=10, label=f"PINN (L2={l2p_in:.2e})")
-    ax.plot(xb_in, ub_in, color='orange', marker='o', markersize=2.6, markerfacecolor='white', markeredgecolor='orange', markeredgewidth=0.65, linewidth=0, alpha=1.0, markevery=10, label=f"BB (L2={l2b_in:.2e})")
+    ax.plot(xp_in, up_in, color='blue', marker='o', markersize=2.6, markerfacecolor='white', markeredgecolor='blue', markeredgewidth=0.65, linewidth=0, alpha=1.0, markevery=10, label=f"PINN (rel. L2={l2p_in:.2e})")
+    ax.plot(xb_in, ub_in, color='orange', marker='o', markersize=2.6, markerfacecolor='white', markeredgecolor='orange', markeredgewidth=0.65, linewidth=0, alpha=1.0, markevery=10, label=f"BB (rel. L2={l2b_in:.2e})")
     ax.set_xlabel("x"); ax.set_ylabel("u(x)")
     ax.set_title("Interpolation"); ax.legend()
 
@@ -108,8 +106,8 @@ def make_hero(in_fem, in_pinn, in_bb, ex_fem=None, ex_pinn=None, ex_bb=None,
     ax = axs[0,1]
     if have_ex:
         ax.plot(xf_ex, uf_ex, c="gray", lw=2.8, alpha=0.7, label="FEM")
-        ax.plot(xp_ex, up_ex, color='blue', marker='o', markersize=2.6, markerfacecolor='white', markeredgecolor='blue', markeredgewidth=0.65, linewidth=0, alpha=1.0, markevery=10, label=f"PINN (L2={l2p_ex:.2e})")
-        ax.plot(xb_ex, ub_ex, color='blue', marker='o', markersize=2.6, markerfacecolor='white', markeredgecolor='orange', markeredgewidth=0.65, linewidth=0, alpha=1.0, markevery=10, label=f"BB (L2={l2b_ex:.2e})")
+        ax.plot(xp_ex, up_ex, color='blue', marker='o', markersize=2.6, markerfacecolor='white', markeredgecolor='blue', markeredgewidth=0.65, linewidth=0, alpha=1.0, markevery=10, label=f"PINN (rel. L2={l2p_ex:.2e})")
+        ax.plot(xb_ex, ub_ex, color='blue', marker='o', markersize=2.6, markerfacecolor='white', markeredgecolor='orange', markeredgewidth=0.65, linewidth=0, alpha=1.0, markevery=10, label=f"BB (rel. L2={l2b_ex:.2e})")
         ax.set_facecolor((1.0, 0.98, 0.95))
         ax.text(0.98, 0.06, "P outside BB training range", ha="right", va="bottom",
         transform=ax.transAxes, fontsize=10, alpha=0.8)
@@ -141,7 +139,7 @@ def make_hero(in_fem, in_pinn, in_bb, ex_fem=None, ex_pinn=None, ex_bb=None,
         x = np.arange(len(labels))
         ax.bar(x, means, yerr=stds, capsize=6)
         ax.set_xticks(x); ax.set_xticklabels(labels)
-        ax.set_ylabel("L2 error")
+        ax.set_ylabel("relative L2 error")
         ax.set_title(f"Reliability @ M={int(rel[0])},  " +  r"$\sigma$" + f"={rel[1]:.3f}")
     else:
         ax.text(0.5,0.5,"(metrics.csv not provided)", ha="center", va="center"); ax.set(xticks=[], yticks=[])

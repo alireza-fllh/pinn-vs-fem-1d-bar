@@ -16,7 +16,7 @@ from typing import List, Tuple
 import numpy as np
 import torch
 
-from src.core import BCSpec, FEMConfig, PINNConfig, PINNTrainer, get_case, solve_1d_bar
+from src.core import BCSpec, FEMConfig, PINNConfig, PINNTrainer, get_case, relative_l2, solve_1d_bar
 from src.training import BBConfig, train_bb
 
 from .data_gen import gen_dataset
@@ -29,12 +29,6 @@ def fem_ref(P: float, N:int=400) -> Tuple[np.ndarray, np.ndarray]:
                         BCSpec(kind="dirichlet", u=0.0),
                         BCSpec(kind="neumann", P=P))
     return x, u
-
-
-def l2_on_grid(x_ref,u_ref, x_pred,u_pred)->float:
-    """Compute L2 error between solutions on different grids."""
-    u_ref_on_pred = np.interp(x_pred, x_ref, u_ref)
-    return float(np.sqrt(np.mean((u_pred - u_ref_on_pred)**2)))
 
 
 def train_eval_bb(dataset_npz: str, P_eval: float, seed:int,
@@ -55,7 +49,7 @@ def train_eval_bb(dataset_npz: str, P_eval: float, seed:int,
         outdir: Output directory for model and logs
 
     Returns:
-        L2 error on evaluation parameter
+        Relative L2 error at the evaluation parameter
     """
     outdir.mkdir(parents=True, exist_ok=True)
     model_path = outdir / f"bb_seed{seed}.pt"
@@ -71,7 +65,7 @@ def train_eval_bb(dataset_npz: str, P_eval: float, seed:int,
 
     with torch.no_grad(): u_bb = model(X).cpu().numpy().squeeze()
     xf, uf = fem_ref(P_eval)
-    return l2_on_grid(xf, uf, x.numpy().squeeze(), u_bb)
+    return relative_l2(x.numpy().squeeze(), u_bb, xf, uf)
 
 
 def train_eval_pinn(P_eval: float, seed:int, epochs:int, w_bc:float, lr:float, n_col:int,
@@ -89,7 +83,7 @@ def train_eval_pinn(P_eval: float, seed:int, epochs:int, w_bc:float, lr:float, n
         outdir: Output directory for results
 
     Returns:
-        L2 error compared to FEM reference
+        Relative L2 error against the FEM reference
     """
     outdir.mkdir(parents=True, exist_ok=True)
 
@@ -115,7 +109,7 @@ def train_eval_pinn(P_eval: float, seed:int, epochs:int, w_bc:float, lr:float, n
 
     # --- reference FEM solution ---
     xf, uf = fem_ref(P_eval)
-    L2 = l2_on_grid(xf, uf, x.squeeze(), u_pinn)
+    rel_L2 = relative_l2(x.squeeze(), u_pinn, xf, uf)
 
     # --- SAVE everything ---
     np.savez(outdir / "results.npz",
@@ -124,11 +118,11 @@ def train_eval_pinn(P_eval: float, seed:int, epochs:int, w_bc:float, lr:float, n
              u_pinn=u_pinn,
              u_fem=uf,
              xf=xf,
-             L2=L2,
+             rel_L2=rel_L2,
              P=P_eval,
              seed=seed)
 
-    return L2
+    return rel_L2
 
 
 def main():
@@ -205,7 +199,7 @@ def main():
 
     # Save CSV (tidy)
     csv = outdir / "metrics.csv"
-    header = "exp,P,M,sigma,seed,model,L2"
+    header = "exp,P,M,sigma,seed,model,rel_L2"
     np.savetxt(csv, np.array(rows, dtype=object), fmt="%s", delimiter=",", header=header, comments="")
     print(f"[sweep] wrote {csv}")
 

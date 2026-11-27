@@ -16,7 +16,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import torch
 
-from src.core import BCSpec, FEMConfig, solve_1d_bar
+from src.core import BCSpec, FEMConfig, relative_l2, solve_1d_bar
 
 from .train_blackbox import load_bb
 
@@ -32,7 +32,7 @@ def eval_one_P(model_path: str, P: float, plot: bool, outdir: str):
         outdir: Output directory for plots and results
 
     Returns:
-        L2 error compared to FEM reference solution
+        Relative L2 error against the FEM reference solution
     """
     # load model
     model = load_bb(model_path)
@@ -49,10 +49,8 @@ def eval_one_P(model_path: str, P: float, plot: bool, outdir: str):
     bcR = BCSpec(kind="neumann", P=P)
     xf, uf = solve_1d_bar(cfg, bcL, bcR)
 
-    # L2 error (on same grid)
-    u_fem_on_x = np.interp(x.numpy().squeeze(), xf, uf)
-    l2 = float(np.sqrt(np.mean((u_bb - u_fem_on_x)**2)))
-    print(f"[eval_bb] P={P:.3f}  L2={l2:.3e}")
+    l2 = relative_l2(x.numpy().squeeze(), u_bb, xf, uf)
+    print(f"[eval_bb] P={P:.3f}  rel. L2={l2:.3e}")
 
     # plot
     if plot:
@@ -60,7 +58,7 @@ def eval_one_P(model_path: str, P: float, plot: bool, outdir: str):
         plt.figure()
         plt.plot(xf, uf, label="FEM")
         plt.plot(x.numpy().squeeze(), u_bb, "--", label="BB")
-        plt.xlabel("x"); plt.ylabel("u(x)"); plt.title(f"BB vs FEM (P={P:.2f}, L2={l2:.2e})")
+        plt.xlabel("x"); plt.ylabel("u(x)"); plt.title(f"BB vs FEM (P={P:.2f}, rel. L2={l2:.2e})")
         plt.legend(); plt.tight_layout()
         path = Path(outdir) / f"bb_vs_fem_P{P:.2f}.png"
         plt.savefig(path, dpi=200)
@@ -90,7 +88,7 @@ def main():
     # save CSV
     Path(args.out).mkdir(parents=True, exist_ok=True)
     csv_path = Path(args.out) / "bb_eval.csv"
-    np.savetxt(csv_path, np.array(results), delimiter=",", header="P,L2", comments="")
+    np.savetxt(csv_path, np.array(results), delimiter=",", header="P,rel_L2", comments="")
     print(f"[eval_bb] saved CSV to {csv_path}")
 
 if __name__ == "__main__":

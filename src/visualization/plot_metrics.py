@@ -58,12 +58,12 @@ def main():
         # mean over seeds for each M
         byM = defaultdict(list)
         for row in d:
-            byM[row["M"]].append(float(row["L2"]))
+            byM[row["M"]].append(float(row["rel_L2"]))
         Ms, means = [], []
         for M, vals in byM.items():
             Ms.append(float(M)); means.append(np.mean(vals))
         lineplot(ax, Ms, means, model)
-    ax.set_xlabel("samples per config (M)"); ax.set_ylabel("L2 error"); ax.set_yscale("log")
+    ax.set_xlabel("samples per config (M)"); ax.set_ylabel("relative L2 error"); ax.set_yscale("log")
     ax.set_title("Data efficiency"); ax.legend(); fig.tight_layout()
     fig.savefig(out / "err_vs_M.png", dpi=200)
 
@@ -73,12 +73,12 @@ def main():
         d = noise[noise["model"]==model]
         byS = defaultdict(list)
         for row in d:
-            byS[row["sigma"]].append(float(row["L2"]))
+            byS[row["sigma"]].append(float(row["rel_L2"]))
         Ss, means = [], []
         for s, vals in byS.items():
             Ss.append(float(s)); means.append(np.mean(vals))
         lineplot(ax, Ss, means, model)
-    ax.set_xlabel("label noise σ"); ax.set_ylabel("L2 error"); ax.set_yscale("log")
+    ax.set_xlabel("label noise σ"); ax.set_ylabel("relative L2 error"); ax.set_yscale("log")
     ax.set_title("Noise robustness"); ax.legend(); fig.tight_layout()
     fig.savefig(out / "err_vs_sigma.png", dpi=200)
 
@@ -91,13 +91,13 @@ def main():
     d = data[mask]
     labels, means, stds = [], [], []
     for model in ["BB","PINN"]:
-        vals = [float(r["L2"]) for r in d if r["model"]==model]
+        vals = [float(r["rel_L2"]) for r in d if r["model"]==model]
         labels.append(model); means.append(np.mean(vals)); stds.append(np.std(vals))
     fig, ax = plt.subplots()
     x = np.arange(len(labels))
     ax.bar(x, means, yerr=stds, capsize=6)
     ax.set_xticks(x); ax.set_xticklabels(labels)
-    ax.set_ylabel("L2 error"); ax.set_title(f"Reliability @ M={int(Mstar)}, σ={sstar:.3f}")
+    ax.set_ylabel("relative L2 error"); ax.set_title(f"Reliability @ M={int(Mstar)}, σ={sstar:.3f}")
     fig.tight_layout(); fig.savefig(out / "reliability_bar.png", dpi=200)
 
     print(f"[plot] wrote {out}/err_vs_M.png, err_vs_sigma.png, reliability_bar.png")
