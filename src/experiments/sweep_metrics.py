@@ -113,9 +113,7 @@ def train_eval_pinn(P_eval: float, seed:int, epochs:int, w_bc:float, lr:float, n
     x = np.linspace(0,1,401).astype(np.float32)[:,None]
     x_t = torch.from_numpy(x)
     with torch.no_grad():
-        x_in = (x_t - 0.5)/0.5 if cfg.normalize_x else x_t
-        u_hat = trainer.model(x_in).cpu().numpy().squeeze()
-        u_pinn = trainer.u_scale * u_hat
+        u_pinn = trainer.u(x_t).numpy().squeeze()
 
     # --- reference FEM solution ---
     xf, uf = fem_ref(P_eval)

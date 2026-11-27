@@ -24,6 +24,38 @@ import torch.nn as nn
 from .utils import BCSpec
 
 
+def _grad(y: torch.Tensor, x: torch.Tensor) -> torch.Tensor:
+    if not y.requires_grad:  # y does not depend on x (e.g. N of a linear u with constant EA)
+        return torch.zeros_like(x)
+    return torch.autograd.grad(y, x, torch.ones_like(y), create_graph=True)[0]
+
+
+def _u_and_N(u_fn, x, E, A):
+    """Displacement u and axial force N = EA u' at x, keeping the graph for x."""
+    x = x.clone().requires_grad_(True)
+    u = u_fn(x)
+    return x, u, E(x) * A(x) * _grad(u, x)
+
+
+def pde_residual(u_fn, x, E, A, f) -> torch.Tensor:
+    """Strong-form residual R = -(EA u')' - f at points x of shape (n, 1).
+
+    u_fn maps physical coordinates to displacement; E, A, f are coefficient functions.
+    """
+    x, _, N = _u_and_N(u_fn, x, E, A)
+    return -_grad(N, x) - f(x)
+
+
+def bc_residual(u_fn, x_b, bc: BCSpec, E, A) -> torch.Tensor:
+    """Residual of the boundary condition `bc` at the end point x_b of shape (1, 1)."""
+    _, u, N = _u_and_N(u_fn, x_b, E, A)
+    if bc.kind == "dirichlet":
+        return u - bc.u
+    if bc.kind == "neumann":
+        return N - bc.P
+    return bc.alpha * u + bc.beta * N - bc.g
+
+
 class PinnNet(nn.Module):
     """
     Multi-layer perceptron for PINN displacement approximation.
@@ -133,32 +165,10 @@ class PINNTrainer:
         else:
             self.u_scale = 1.0
 
-    def _u_and_du(self, x):
-        """Compute displacement and its derivative with proper scaling."""
-        x = x.clone().requires_grad_(True)
-        x_in = (x - 0.5)/0.5 if self.cfg.normalize_x else x
-        u_hat = self.model(x_in)
-        u = self.u_scale * u_hat
-        du = torch.autograd.grad(u, x, torch.ones_like(u), create_graph=True)[0]
-        return u, du
-
-    def _bc_loss_one_side(self, side: str) -> torch.Tensor:
-        """Compute boundary condition loss for one side."""
-        if side == "left":
-            x = self.x0; bc = self.bc_left
-        else:
-            x = self.xL; bc = self.bc_right
-        u, du = self._u_and_du(x)
-        EA = self.E_fn(x) * self.A_fn(x)
-
-        if bc.kind == "dirichlet":
-            return (u - bc.u)**2
-        elif bc.kind == "neumann":
-            return (EA * du - bc.P)**2
-        elif bc.kind == "robin":
-            return (bc.alpha * u + bc.beta * EA * du - bc.g)**2
-        else:
-            raise ValueError(f"Unknown BC kind: {bc.kind}")
+    def u(self, x: torch.Tensor) -> torch.Tensor:
+        """Physical displacement at physical points x of shape (n, 1)."""
+        x_in = (x - 0.5) / 0.5 if self.cfg.normalize_x else x  # [0, 1] -> [-1, 1]
+        return self.u_scale * self.model(x_in)
 
     def compute_loss_terms(self):
         """
@@ -170,13 +180,10 @@ class PINNTrainer:
             l_right: Right boundary condition loss
             loss_bc: Combined boundary condition loss
         """
-        Res = self._compute_residual(self.model, self.x_col, self.f_fn, self.E_fn, self.A_fn,
-                                     u_scale=self.u_scale, normalize_x=self.cfg.normalize_x)
-        loss_pde = (Res ** 2).mean()
-
-        # BCs
-        l_left = self._bc_loss_one_side("left").mean()
-        l_right = self._bc_loss_one_side("right").mean()
+        E, A = self.E_fn, self.A_fn
+        loss_pde = (pde_residual(self.u, self.x_col, E, A, self.f_fn) ** 2).mean()
+        l_left = (bc_residual(self.u, self.x0, self.bc_left, E, A) ** 2).mean()
+        l_right = (bc_residual(self.u, self.xL, self.bc_right, E, A) ** 2).mean()
         loss_bc = l_left + l_right
 
         return loss_pde, l_left, l_right, loss_bc
@@ -188,27 +195,3 @@ class PINNTrainer:
         loss.backward()
         self.optimizer.step()
         return float(loss.item()), float(lpde.item()), float(lL.item()), float(lR.item())
-
-    def _compute_residual(self, network, x_col: torch.Tensor, f_fn, E_fn, A_fn, u_scale: float = 1.0, normalize_x: bool = True):
-        """
-        Compute PDE residual: R = -d/dx(EA du/dx) - f(x)
-
-        Uses automatic differentiation to compute second derivatives
-        required by the strong form PDE.
-        """
-        x = x_col.clone().requires_grad_(True)
-
-        # optional input normalization: map x in [0,1] to [-1,1]
-        x_in = (x - 0.5) / 0.5 if normalize_x else x
-        u_hat = network(x_in) # network outputs normalized displacement
-        u = u_scale * u_hat # physical scale
-        du_dx = self.__grad(u, x)
-        # Res = -d/dx(EA du/dx) - f(x)
-        EA = E_fn(x) * A_fn(x)
-        flux = EA * du_dx
-        dflux_dx = self.__grad(flux, x)
-        return -(dflux_dx) - f_fn(x)
-
-    @staticmethod
-    def __grad(outputs: torch.Tensor, inputs: torch.Tensor):
-        return torch.autograd.grad(outputs, inputs, torch.ones_like(outputs), create_graph=True)[0]

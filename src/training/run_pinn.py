@@ -123,9 +123,7 @@ def main():
 
         if (ep + 1) % SNAP_EVERY == 0:
             with torch.no_grad():
-                x_in = (x_plot_t - 0.5)/0.5 if cfg.normalize_x else x_plot_t
-                u_hat = trainer.model(x_in).cpu().numpy().squeeze()
-                u = trainer.u_scale * u_hat
+                u = trainer.u(x_plot_t).numpy().squeeze()
             snapshots.append(u)
             snap_epochs.append(ep + 1)
             print(f"[PINN] snapshot @ epoch {ep+1}: total={tot:.3e}")
