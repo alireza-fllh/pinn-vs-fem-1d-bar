@@ -17,7 +17,7 @@ import numpy as np
 import torch
 
 from src.core import BCSpec, FEMConfig, PINNConfig, PINNTrainer, get_case, solve_1d_bar
-from src.training import BBConfig, BBNet, train_bb
+from src.training import BBConfig, train_bb
 
 from .data_gen import gen_dataset
 
@@ -63,11 +63,9 @@ def train_eval_bb(dataset_npz: str, P_eval: float, seed:int,
 
     cfg = BBConfig(lr=lr, epochs=epochs, batch=batch, width=width, depth=depth,
                    seed=seed, p_eval=P_eval, snap_every=max(epochs//20,1))
-    train_bb(dataset_npz, cfg, str(model_path), str(log_path))
+    model = train_bb(dataset_npz, cfg, str(model_path), str(log_path))
 
     # eval on dense grid
-    model = BBNet(in_dim=2); model.load_state_dict(torch.load(model_path, map_location="cpu"))
-    model.eval()
     x = torch.linspace(0,1,401).reshape(-1,1)
     X = torch.cat([x, torch.full_like(x, P_eval)], dim=1)
 

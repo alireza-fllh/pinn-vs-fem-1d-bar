@@ -18,7 +18,7 @@ import numpy as np
 import torch
 
 from src.core import BCSpec, FEMConfig, solve_1d_bar
-from src.training import BBNet
+from src.training import load_bb
 
 
 def fem_ref(P: float) -> Tuple[np.ndarray, np.ndarray]:
@@ -61,8 +61,7 @@ def bb_pred(model_path: str, P: float) -> Tuple[np.ndarray, np.ndarray]:
     Returns:
         Tuple of (x_coordinates, u_predictions)
     """
-    model = BBNet(in_dim=2); model.load_state_dict(torch.load(model_path, map_location="cpu"))
-    model.eval()
+    model = load_bb(model_path)
     x = torch.linspace(0,1,401).reshape(-1,1)
     X = torch.cat([x, torch.full_like(x, P)], dim=1)
     with torch.no_grad():

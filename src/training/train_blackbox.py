@@ -52,8 +52,8 @@ class BBConfig:
 
     Args:
         lr: Learning rate for Adam optimizer
-        epochs: Number of training epochs
-        batch: Batch size for mini-batch training
+        epochs: Number of passes over the (shuffled) training set
+        batch: Mini-batch size
         width: Network width (hidden layer size)
         depth: Network depth (number of hidden layers)
         seed: Random seed for reproducibility
@@ -69,25 +69,41 @@ class BBConfig:
     snap_every: int = 5
     p_eval: float = 0.6  # P used for visualization snapshots
 
-def train_bb(npz_path: str, cfg: BBConfig, out_model: str, out_log: str):
+def save_bb(model: BBNet, path) -> None:
+    """Save weights together with the architecture needed to rebuild the network."""
+    width = model.net[0].out_features
+    depth = sum(isinstance(m, nn.Linear) for m in model.net) - 1
+    torch.save({"width": width, "depth": depth, "state_dict": model.state_dict()}, path)
+
+
+def load_bb(path) -> BBNet:
+    """Rebuild a black-box network saved by `save_bb`, in eval mode."""
+    ckpt = torch.load(path, map_location="cpu")
+    model = BBNet(in_dim=2, width=ckpt["width"], depth=ckpt["depth"])
+    model.load_state_dict(ckpt["state_dict"])
+    return model.eval()
+
+
+def train_bb(npz_path, cfg: BBConfig, out_model, out_log) -> BBNet:
     """
-    Train black-box neural network on supervised dataset.
+    Train the black-box network on a supervised dataset with MSE loss.
+
+    Each epoch is one pass over the shuffled dataset in mini-batches; the logged loss is
+    the epoch mean. Predictions at P = cfg.p_eval are snapshotted every cfg.snap_every epochs.
 
     Args:
-        npz_path: Path to training dataset (X, Y arrays)
+        npz_path: Dataset with X = [x, P] of shape (n, 2) and Y = u of shape (n, 1)
         cfg: Training configuration
-        out_model: Output path for saved model weights
-        out_log: Output path for training log and snapshots
+        out_model: Checkpoint path (see `save_bb`)
+        out_log: Training log path (losses, loss_names, snapshots)
 
-    The function implements standard supervised learning with:
-    - Mini-batch gradient descent
-    - MSE loss function
-    - Periodic prediction snapshots for visualization
+    Returns:
+        The trained network.
     """
     torch.manual_seed(cfg.seed)
     data = np.load(npz_path)
     X = torch.tensor(data["X"], dtype=torch.float32)  # [x, P]
-    Y = torch.tensor(data["Y"], dtype=torch.float32)  # u noisy
+    Y = torch.tensor(data["Y"], dtype=torch.float32)  # u (noisy)
 
     model = BBNet(in_dim=2, width=cfg.width, depth=cfg.depth)
     opt = torch.optim.Adam(model.parameters(), lr=cfg.lr)
@@ -95,51 +111,53 @@ def train_bb(npz_path: str, cfg: BBConfig, out_model: str, out_log: str):
 
     # Snapshot setup (prediction on a fixed x grid for P=cfg.p_eval)
     x_plot = torch.linspace(0, 1, 401).reshape(-1, 1)
-    P_plot = torch.full_like(x_plot, fill_value=cfg.p_eval)
-    X_plot = torch.cat([x_plot, P_plot], dim=1)
+    X_plot = torch.cat([x_plot, torch.full_like(x_plot, cfg.p_eval)], dim=1)
 
     losses, snaps, snap_epochs = [], [], []
     for ep in range(cfg.epochs):
-        # mini-batch
-        idx = torch.randint(0, len(X), (min(cfg.batch, len(X)),))
-        yhat = model(X[idx])
-        loss = loss_fn(yhat, Y[idx])
-        opt.zero_grad(); loss.backward(); opt.step()
-        losses.append(float(loss.item()))
+        epoch_loss = 0.0
+        for idx in torch.randperm(len(X)).split(cfg.batch):
+            loss = loss_fn(model(X[idx]), Y[idx])
+            opt.zero_grad(); loss.backward(); opt.step()
+            epoch_loss += loss.item() * len(idx)
+        losses.append(epoch_loss / len(X))
 
         if (ep + 1) % cfg.snap_every == 0:
             with torch.no_grad():
-                u_pred = model(X_plot).cpu().numpy().squeeze()
-            snaps.append(u_pred); snap_epochs.append(ep + 1)
-            if (ep + 1) % 1000 == 0:
-                print(f"[BB] epoch {ep+1}: loss={losses[-1]:.3e}")
+                snaps.append(model(X_plot).numpy().squeeze())
+            snap_epochs.append(ep + 1)
+        if (ep + 1) % 1000 == 0:
+            print(f"[BB] epoch {ep+1}: loss={losses[-1]:.3e}")
 
-    # Save model + log
     Path(out_model).parent.mkdir(parents=True, exist_ok=True)
-    torch.save(model.state_dict(), out_model)
+    save_bb(model, out_model)
     print(f"[BB] Saved model to {out_model}")
 
-    log = dict(losses=np.array(losses, dtype=np.float32),
-               x=x_plot.numpy().squeeze(),
-               P=float(cfg.p_eval),
-               snaps=np.stack(snaps) if snaps else np.zeros((0, len(x_plot))),
-               snaps_epochs=np.array(snap_epochs, dtype=np.int32))
-    np.savez(out_log, **log)
+    total = np.array(losses, dtype=np.float32)
+    np.savez(out_log,
+             losses=np.c_[total, total],               # total = data loss for a black box
+             loss_names=np.array(["total", "data"]),
+             x=x_plot.numpy().squeeze(),
+             P=float(cfg.p_eval),
+             snaps=np.stack(snaps) if snaps else np.zeros((0, len(x_plot))),
+             snaps_epochs=np.array(snap_epochs, dtype=np.int32))
     print(f"[BB] Saved train log to {out_log}")
+    return model
 
 
 def main():
     """Command-line interface for black-box neural network training."""
     ap = argparse.ArgumentParser()
     ap.add_argument("--data", required=True, help="path to dataset npz")
-    ap.add_argument("--epochs", type=int, default=6000)
-    ap.add_argument("--batch", type=int, default=256)
-    ap.add_argument("--lr", type=float, default=1e-3)
-    ap.add_argument("--width", type=int, default=32)
-    ap.add_argument("--depth", type=int, default=2)
-    ap.add_argument("--p-eval", type=float, default=0.6)
-    ap.add_argument("--snap-every", type=int, default=5)
-    ap.add_argument("--seed", type=int, default=0)
+    d = BBConfig()  # one source of defaults for API and CLI
+    ap.add_argument("--epochs", type=int, default=d.epochs)
+    ap.add_argument("--batch", type=int, default=d.batch)
+    ap.add_argument("--lr", type=float, default=d.lr)
+    ap.add_argument("--width", type=int, default=d.width)
+    ap.add_argument("--depth", type=int, default=d.depth)
+    ap.add_argument("--p-eval", type=float, default=d.p_eval)
+    ap.add_argument("--snap-every", type=int, default=d.snap_every)
+    ap.add_argument("--seed", type=int, default=d.seed)
     ap.add_argument("--model-out", type=str, default="data/outputs/bb_model.pt")
     ap.add_argument("--log-out", type=str, default="data/outputs/bb_trainlog.npz")
     args = ap.parse_args()

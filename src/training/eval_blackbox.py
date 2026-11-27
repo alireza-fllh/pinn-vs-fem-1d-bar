@@ -18,7 +18,7 @@ import torch
 
 from src.core import BCSpec, FEMConfig, solve_1d_bar
 
-from .train_blackbox import BBNet
+from .train_blackbox import load_bb
 
 
 def eval_one_P(model_path: str, P: float, plot: bool, outdir: str):
@@ -35,9 +35,7 @@ def eval_one_P(model_path: str, P: float, plot: bool, outdir: str):
         L2 error compared to FEM reference solution
     """
     # load model
-    model = BBNet(in_dim=2)
-    model.load_state_dict(torch.load(model_path, map_location="cpu"))
-    model.eval()
+    model = load_bb(model_path)
 
     # BB prediction on dense grid
     x = torch.linspace(0,1,401).reshape(-1,1)
