@@ -1,8 +1,8 @@
-"""FEM solver: output contract and closed-form solutions of the 1D bar (E = A = 1, L = 1)."""
+"""FEM solver: closed-form solutions, convergence order and well-posedness of the 1D bar (L = 1)."""
 import numpy as np
 import pytest
 
-from src.core import FEMConfig, solve_1d_bar, BCSpec
+from src.core import BCSpec, FEMConfig, get_case, solve_1d_bar
 
 
 def ONE(x):
@@ -66,6 +66,33 @@ def test_material_interface_is_resolved_for_any_N(N):
 def test_interface_must_lie_inside_the_bar(xb):
     with pytest.raises(ValueError, match="interface"):
         solve_1d_bar(FEMConfig(interfaces=(xb,)), BCSpec(kind="dirichlet"), BCSpec(kind="neumann"))
+
+
+def test_converges_at_second_order_on_the_hetero_case():
+    """Code verification: tapered two-layer bar with sine load (case 'hetero'),
+    u(0) = 0, N(1) = P. Exact: N(x) = P + (cos(2 pi x) - 1) / pi, u = int_0^x N / (EA).
+    Linear elements must give ||u - u_h||_L2 = O(h^2)."""
+    case, P = get_case("hetero"), 0.5
+    xs = np.linspace(0.0, 1.0, 200_001)
+    N_exact = P + (np.cos(2 * np.pi * xs) - 1.0) / np.pi
+    strain = N_exact / (case.E(xs) * case.A(xs))
+    u_exact = np.concatenate([[0.0], np.cumsum(0.5 * (strain[1:] + strain[:-1]) * np.diff(xs))])
+
+    errors = []
+    for n in (10, 20, 40, 80):
+        cfg = FEMConfig(N=n, E_fn=case.E, A_fn=case.A, body_force_fn=case.f, interfaces=case.interfaces)
+        x, u = solve_1d_bar(cfg, BCSpec(kind="dirichlet", u=0.0), BCSpec(kind="neumann", P=P))
+        e = np.interp(xs, x, u) - u_exact
+        errors.append(np.sqrt(np.trapezoid(e**2, xs)))
+    orders = np.log2(np.array(errors[:-1]) / np.array(errors[1:]))
+    assert np.all(np.abs(orders - 2.0) < 0.1), orders
+
+
+@pytest.mark.parametrize("bc_left", [BCSpec(kind="neumann", P=1.0), BCSpec(kind="robin", alpha=0.0)])
+def test_unrestrained_bar_is_rejected(bc_left):
+    """Without a Dirichlet end or a spring, u is only defined up to a rigid shift."""
+    with pytest.raises(ValueError, match="rigid"):
+        solve_1d_bar(FEMConfig(), bc_left, BCSpec(kind="neumann", P=1.0))
 
 
 def test_neumann_on_the_left_end():

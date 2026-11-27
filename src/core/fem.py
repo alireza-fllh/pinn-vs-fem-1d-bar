@@ -54,6 +54,11 @@ def solve_1d_bar(cfg: FEMConfig, bc_left: BCSpec, bc_right: BCSpec):
         x: Nodal coordinates (N+1,)
         u: Nodal displacements (N+1,)
     """
+    if not any(bc.kind == "dirichlet" or (bc.kind == "robin" and bc.alpha != 0.0)
+               for bc in (bc_left, bc_right)):
+        raise ValueError("Ill-posed: u is only defined up to a rigid shift; "
+                         "restrain at least one end (Dirichlet, or Robin with alpha != 0)")
+
     L, N = cfg.L, cfg.N
     x = np.linspace(0.0, L, N + 1)
     for xb in cfg.interfaces:
