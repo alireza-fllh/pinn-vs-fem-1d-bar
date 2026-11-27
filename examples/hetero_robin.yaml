@@ -9,7 +9,7 @@ fem:
   G_right: 0.0          # Robin inhomogeneity g
 
 pinn:
-  epochs: 2000
+  epochs: 5000          # interface-aware PINN needs ~5k epochs (all seeds < 1e-2 rel. L2)
   w_bc: 100
   lr: 1.0e-3
   ncol: 300

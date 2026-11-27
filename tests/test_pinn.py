@@ -1,11 +1,12 @@
 """PINN: residuals as pure functions of u(x), and the trainer's configuration contract."""
 from dataclasses import replace
 
+import numpy as np
 import pytest
 import torch
 
-from src.core import BCSpec, PINNConfig, PINNTrainer, get_case
-from src.core.pinn import bc_residual, displacement_scale, pde_residual
+from src.core import BCSpec, FEMConfig, PINNConfig, PINNTrainer, get_case, solve_1d_bar
+from src.core.pinn import bc_residual, displacement_scale, interface_residual, pde_residual
 
 X = torch.linspace(0.0, 1.0, 51, dtype=torch.float64).reshape(-1, 1)
 ONE = torch.ones_like
@@ -112,3 +113,52 @@ def test_tip_load_training_converges():
     with torch.no_grad():
         u = t.u(x)
     assert torch.linalg.norm(u - P * x) / torch.linalg.norm(P * x) < 1e-2
+
+
+# ---------------------------------------------------------------- material interfaces
+HETERO = get_case("hetero")
+TWO_LAYER = lambda x: torch.where(x < 0.5, torch.ones_like(x), 3.0 * torch.ones_like(x))
+X_PAIR = torch.tensor([[0.5 - 1e-6], [0.5 + 1e-6]], dtype=torch.float64)
+
+
+def test_interface_residual_vanishes_for_flux_continuous_field():
+    """E = 1 | 3, A = 1, N = 1 on both sides: u' = 1 then 1/3."""
+    u = lambda x: torch.where(x < 0.5, x, 0.5 + (x - 0.5) / 3.0)
+    r = interface_residual(u, X_PAIR, TWO_LAYER, ONE)
+    torch.testing.assert_close(r, torch.zeros_like(r))
+
+
+def test_interface_residual_detects_a_smooth_field():
+    """u = x has a continuous u', hence a force jump [[N]] = 3 - 1 = 2: a point load at x = 0.5."""
+    r = interface_residual(lambda x: x, X_PAIR, TWO_LAYER, ONE)
+    torch.testing.assert_close(r, torch.tensor([[2.0]], dtype=torch.float64))
+
+
+def test_network_gets_one_kink_input_per_interface():
+    assert _trainer(case=HETERO).model.net[0].in_features == 2
+    assert _trainer(case=TIP).model.net[0].in_features == 1
+
+
+@pytest.mark.slow
+def test_hetero_training_matches_fem_and_keeps_the_force_continuous():
+    """Example setup (u(0) = 0, Robin spring alpha = 10 at x = 1). Without the interface
+    treatment the PINN converges to a smooth u with N jumping by 3x (rel. error ~1.5)."""
+    bc_right = BCSpec(kind="robin", alpha=10.0, g=0.0)
+    t = _trainer(PINNConfig(epochs=5000, w_bc=100.0, n_collocations=300, seed=1),
+                 case=HETERO, bc_right=bc_right)
+    for _ in range(t.cfg.epochs):
+        t.step()
+
+    fem = FEMConfig(N=2000, E_fn=HETERO.E, A_fn=HETERO.A, body_force_fn=HETERO.f,
+                    interfaces=HETERO.interfaces)
+    xf, uf = solve_1d_bar(fem, CLAMP, bc_right)
+    x = torch.linspace(0.0, 1.0, 401, dtype=torch.float64)
+    u_ref = torch.from_numpy(np.interp(x.numpy(), xf, uf)).reshape(-1, 1)
+    with torch.no_grad():
+        u = t.u(x.float().reshape(-1, 1)).double()
+    assert torch.linalg.norm(u - u_ref) / torch.linalg.norm(u_ref) < 2e-2
+
+    jump = interface_residual(t.u, t.x_iface, HETERO.E, HETERO.A).abs().item()
+    i = np.searchsorted(xf, 0.5)
+    N_ref = abs((uf[i] - uf[i - 1]) / (xf[i] - xf[i - 1]) * HETERO.A(xf[i - 1:i])[0])  # E = 1 left of 0.5
+    assert jump < 2e-2 * N_ref

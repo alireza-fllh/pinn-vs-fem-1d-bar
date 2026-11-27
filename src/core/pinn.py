@@ -57,6 +57,15 @@ def bc_residual(u_fn, x_b, bc: BCSpec, E, A) -> torch.Tensor:
     return bc.alpha * u + bc.beta * N - bc.g
 
 
+def interface_residual(u_fn, x_pairs, E, A) -> torch.Tensor:
+    """Jump of the axial force [[N]] = N(x+) - N(x-) across material interfaces.
+
+    x_pairs has shape (2k, 1) and holds (x_i - eps, x_i + eps) for each interface x_i.
+    """
+    _, _, N = _u_and_N(u_fn, x_pairs, E, A)
+    return N[1::2] - N[0::2]
+
+
 def displacement_scale(case: Case, bc_left: BCSpec, bc_right: BCSpec) -> float:
     """Order of magnitude of u, used to normalise the network output.
 
@@ -150,6 +159,10 @@ class PINNTrainer:
     """
     PINN training manager for 1D elastic bar problems.
 
+    Material interfaces x_i (where EA jumps) are handled by giving the network the
+    extra inputs |x - x_i|, so u' may jump there, and by penalising the jump of the
+    axial force [[N]] at x_i with the boundary-condition weight.
+
     Handles the complete training workflow including:
     - Loss function computation (PDE + boundary conditions)
     - Automatic differentiation for physics residuals
@@ -166,19 +179,25 @@ class PINNTrainer:
         torch.manual_seed(cfg.seed)
         self.cfg, self.case = cfg, case
         self.bc_left, self.bc_right = bc_left, bc_right
-        self.model = PinnNet(in_dim=1, out_dim=1, width=cfg.width, depth=cfg.depth)
+        self.model = PinnNet(in_dim=1 + len(case.interfaces), out_dim=1,
+                             width=cfg.width, depth=cfg.depth)
         self.optimizer = torch.optim.Adam(self.model.parameters(), lr=cfg.lr)
 
         L = case.L
         self.x_col = torch.linspace(0.0, L, cfg.n_collocations, dtype=torch.float32).reshape(-1, 1)
         self.x0 = torch.tensor([[0.0]], dtype=torch.float32)
         self.xL = torch.tensor([[L]], dtype=torch.float32)
+        eps = 1e-5 * L
+        self.x_iface = torch.tensor([[xi + s] for xi in case.interfaces for s in (-eps, eps)],
+                                    dtype=torch.float32).reshape(-1, 1)
         self.u_scale = displacement_scale(case, bc_left, bc_right) if cfg.normalize_u else 1.0
 
     def u(self, x: torch.Tensor) -> torch.Tensor:
         """Physical displacement at physical points x of shape (n, 1)."""
         half = 0.5 * self.case.L
         x_in = (x - half) / half if self.cfg.normalize_x else x  # [0, L] -> [-1, 1]
+        if self.case.interfaces:
+            x_in = torch.cat([x_in] + [(x - xi).abs() / half for xi in self.case.interfaces], dim=1)
         return self.u_scale * self.model(x_in)
 
     def compute_loss_terms(self):
@@ -189,13 +208,15 @@ class PINNTrainer:
             loss_pde: PDE residual loss
             l_left: Left boundary condition loss
             l_right: Right boundary condition loss
-            loss_bc: Combined boundary condition loss
+            loss_bc: Combined boundary (and interface flux-continuity) loss
         """
         E, A = self.case.E, self.case.A
         loss_pde = (pde_residual(self.u, self.x_col, E, A, self.case.f) ** 2).mean()
         l_left = (bc_residual(self.u, self.x0, self.bc_left, E, A) ** 2).mean()
         l_right = (bc_residual(self.u, self.xL, self.bc_right, E, A) ** 2).mean()
         loss_bc = l_left + l_right
+        if self.case.interfaces:
+            loss_bc = loss_bc + (interface_residual(self.u, self.x_iface, E, A) ** 2).sum()
 
         return loss_pde, l_left, l_right, loss_bc
 
