@@ -27,7 +27,7 @@ class FEMConfig:
         N: Number of elements. Default: 40
         E_fn: Young's modulus E(x). Default: constant 1.0
         A_fn: Cross-sectional area A(x). Default: constant 1.0
-        body_force_fn: Body force f(x). Default: zero
+        body_force_fn: Distributed axial load f(x), force per unit length. Default: zero
     """
     L: float = 1.0
     N: int = 40
@@ -67,8 +67,8 @@ def solve_1d_bar(cfg: FEMConfig, bc_left: BCSpec, bc_right: BCSpec):
         k_local = (EA_m / h) * np.array([[1, -1], [-1, 1]])
         dofs = [e, e+1]
         K[np.ix_(dofs, dofs)] += k_local
-        fA_m = f_fn(np.array([xm]))[0] * A_fn(np.array([xm]))[0]
-        F[dofs] += fA_m * h * 0.5
+        f_m = f_fn(np.array([xm]))[0]
+        F[dofs] += f_m * h * 0.5
 
     # ---- apply BCs ----
     # Integrating by parts leaves the boundary term s * EA u'(x_b) v(x_b), with

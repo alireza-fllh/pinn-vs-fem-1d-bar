@@ -125,10 +125,10 @@ class PINNTrainer:
                 xs = torch.linspace(0.0, self.L, 256).reshape(-1,1)
                 EA = E_fn(xs) * A_fn(xs)
                 EA_mean = EA.abs().mean().clamp_min(1e-8)
-                fA_mean = (f_fn(xs) * A_fn(xs)).abs().mean()
+                f_mean = f_fn(xs).abs().mean()
                 # rough bound (Neumann part uses PL if provided)
                 P_R = (bc_right.P if bc_right.kind=="neumann" else 0.0)
-                self.u_scale = float((self.L*abs(P_R))/EA_mean + (self.L**2 * fA_mean)/(2*EA_mean))
+                self.u_scale = float((self.L*abs(P_R))/EA_mean + (self.L**2 * f_mean)/(2*EA_mean))
                 if self.u_scale == 0.0: self.u_scale = 1.0
         else:
             self.u_scale = 1.0

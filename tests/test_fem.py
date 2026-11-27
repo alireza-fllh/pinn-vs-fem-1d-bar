@@ -42,6 +42,15 @@ def test_uniform_body_force():
     assert np.allclose(u, x - x**2 / 2, atol=1e-12)
 
 
+def test_load_is_per_unit_length_with_varying_area():
+    """-(A u')' = 1 with A = 1 + x/2, u(0) = 0, N(1) = 0.
+    N = 1 - x  ->  u = 6 ln(1 + x/2) - 2x. A per-volume load (f*A) would give N = (1-x)(5+x)/4."""
+    cfg = FEMConfig(N=100, E_fn=ONE, A_fn=lambda x: 1.0 + 0.5 * x, body_force_fn=ONE)
+    x, u = solve_1d_bar(cfg, BCSpec(kind="dirichlet", u=0.0), BCSpec(kind="neumann", P=0.0))
+    u_exact = 6.0 * np.log(1.0 + 0.5 * x) - 2.0 * x
+    assert np.max(np.abs(u - u_exact)) < 1e-5  # O(h^2) discretisation error ~3.5e-6 at h = 1e-2
+
+
 def test_neumann_on_the_left_end():
     """EA u'(0) = P, u(1) = 0  ->  u = P (x - 1)"""
     x, u = _solve(ZERO, BCSpec(kind="neumann", P=0.6), BCSpec(kind="dirichlet", u=0.0))
