@@ -97,9 +97,9 @@ def train_eval_pinn(P_eval: float, seed:int, epochs:int, w_bc:float, lr:float, n
 
     # PINN setup for tip_load with Dirichlet(0) at x=0 and Neumann(P_eval) at x=L
     case = get_case("tip_load")
-    cfg = PINNConfig(case="tip_load", epochs=epochs, w_bc=w_bc, lr=lr,
+    cfg = PINNConfig(epochs=epochs, w_bc=w_bc, lr=lr,
                      n_collocations=n_col, normalize_x=True, normalize_u=True, seed=seed)
-    trainer = PINNTrainer(cfg, E_fn=case.E, A_fn=case.A, f_fn=case.f,
+    trainer = PINNTrainer(cfg, case,
                           bc_left=BCSpec(kind="dirichlet", u=0.0),
                           bc_right=BCSpec(kind="neumann", P=P_eval))
 

@@ -177,8 +177,12 @@ def main():
     else:
         pinn_cmd += ["--no-normalize_u"]
 
-    # Note: PINN script doesn't support --lr, --n-collocations, --snap-every, or --seed
-    # These are hardcoded in the PINN implementation
+    add_if(pinn, "lr", "--lr", pinn_cmd)
+    add_if(pinn, "ncol", "--n-col", pinn_cmd)
+    add_if(pinn, "width", "--width", pinn_cmd)
+    add_if(pinn, "depth", "--depth", pinn_cmd)
+    add_if(pinn, "seed", "--seed", pinn_cmd)
+    add_if(pinn, "snap", "--snap-every", pinn_cmd)
 
     # ---- Dataset (for BB) ----
     ds = cfg.get("dataset", None)

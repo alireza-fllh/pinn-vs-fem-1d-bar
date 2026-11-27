@@ -60,6 +60,12 @@ def main():
     ap.add_argument("--case", choices=sorted(CASES), default="body_force")
     ap.add_argument("--epochs", type=int, default=10000)
     ap.add_argument("--w_bc", type=float, default=50.0)
+    ap.add_argument("--lr", type=float, default=1e-3)
+    ap.add_argument("--n-col", type=int, default=200, help="number of collocation points")
+    ap.add_argument("--width", type=int, default=32)
+    ap.add_argument("--depth", type=int, default=2)
+    ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--snap-every", type=int, default=5, help="save a prediction every k epochs")
 
     # BCs
     ap.add_argument("--left-type",  choices=["dirichlet","neumann","robin"], default="dirichlet")
@@ -99,21 +105,21 @@ def main():
     print(f"[PINN] BCs: left={bc_left} | right={bc_right}")
 
     cfg = PINNConfig(
-        case=args.case, epochs=args.epochs, w_bc=args.w_bc,
-        normalize_x=args.normalize_x, normalize_u=args.normalize_u
+        width=args.width, depth=args.depth, n_collocations=args.n_col, w_bc=args.w_bc,
+        epochs=args.epochs, lr=args.lr, seed=args.seed,
+        normalize_x=args.normalize_x, normalize_u=args.normalize_u,
     )
-    trainer = PINNTrainer(cfg, E_fn=case.E, A_fn=case.A, f_fn=case.f, bc_left=bc_left, bc_right=bc_right)
+    trainer = PINNTrainer(cfg, case, bc_left=bc_left, bc_right=bc_right)
 
     outdir = Path(args.out)
     outdir.mkdir(parents=True, exist_ok=True)
 
-    SNAP_EVERY = 5  # save a prediction every 200 epochs
     losses = []
     snapshots = []     # list of arrays u(x) over time
     snap_epochs = []   # matching epoch numbers
 
     # fixed grid for visualization
-    x_plot = np.linspace(0.0, 1.0, 401).astype(np.float32)
+    x_plot = np.linspace(0.0, case.L, 401).astype(np.float32)
     x_plot_t = torch.from_numpy(x_plot[:, None])
 
 
@@ -121,7 +127,7 @@ def main():
         tot, lpde, lL, lR = trainer.step()
         losses.append([tot, lpde, lL, lR])
 
-        if (ep + 1) % SNAP_EVERY == 0:
+        if (ep + 1) % args.snap_every == 0:
             with torch.no_grad():
                 u = trainer.u(x_plot_t).numpy().squeeze()
             snapshots.append(u)

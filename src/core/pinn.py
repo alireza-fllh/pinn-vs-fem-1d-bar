@@ -21,6 +21,7 @@ from dataclasses import dataclass
 import torch
 import torch.nn as nn
 
+from .physics import Case
 from .utils import BCSpec
 
 
@@ -54,6 +55,30 @@ def bc_residual(u_fn, x_b, bc: BCSpec, E, A) -> torch.Tensor:
     if bc.kind == "neumann":
         return N - bc.P
     return bc.alpha * u + bc.beta * N - bc.g
+
+
+def displacement_scale(case: Case, bc_left: BCSpec, bc_right: BCSpec) -> float:
+    """Order of magnitude of u, used to normalise the network output.
+
+    Prescribed end displacement + (end force) L / EA + f L^2 / (2 EA), with EA and f
+    averaged over the bar; 1.0 if nothing loads the bar.
+    """
+    u_end, force = 0.0, 0.0
+    for bc in (bc_left, bc_right):
+        if bc.kind == "dirichlet":
+            u_end = max(u_end, abs(bc.u))
+        elif bc.kind == "neumann":
+            force = max(force, abs(bc.P))
+        elif bc.beta != 0.0:
+            force = max(force, abs(bc.g / bc.beta))
+        else:
+            u_end = max(u_end, abs(bc.g / bc.alpha))
+    L = case.L
+    with torch.no_grad():
+        xs = torch.linspace(0.0, L, 256).reshape(-1, 1)
+        EA = (case.E(xs) * case.A(xs)).abs().mean().clamp_min(1e-8)
+        f = case.f(xs).abs().mean()
+    return float(u_end + (L * force) / EA + (L**2 * f) / (2 * EA)) or 1.0
 
 
 class PinnNet(nn.Module):
@@ -100,16 +125,18 @@ class PINNConfig:
     PINN training configuration.
 
     Args:
-        case: Problem case identifier
+        width: Hidden layer width
+        depth: Number of hidden layers
         n_collocations: Number of collocation points for PDE residual
         w_bc: Weight factor for boundary condition loss terms
         epochs: Number of training epochs
         lr: Learning rate for Adam optimizer
         seed: Random seed for reproducibility
-        normalize_x: Whether to normalize input coordinates to [-1,1]
-        normalize_u: Whether to auto-scale displacement outputs
+        normalize_x: Whether to map x in [0, L] to [-1, 1]
+        normalize_u: Whether to scale the output by `displacement_scale`
     """
-    case: str = "body_force"
+    width: int = 32
+    depth: int = 2
     n_collocations: int = 200
     w_bc: float = 50.0
     epochs: int = 10000
@@ -131,43 +158,27 @@ class PINNTrainer:
 
     Args:
         cfg: Training configuration
-        E_fn: Young's modulus function E(x)
-        A_fn: Cross-sectional area function A(x)
-        f_fn: Body force function f(x)
+        case: Material, geometry and distributed load
         bc_left: Left boundary condition specification
         bc_right: Right boundary condition specification
     """
-    def __init__(self, cfg: PINNConfig, E_fn, A_fn, f_fn, bc_left: BCSpec, bc_right: BCSpec):
+    def __init__(self, cfg: PINNConfig, case: Case, bc_left: BCSpec, bc_right: BCSpec):
         torch.manual_seed(cfg.seed)
-        self.cfg = cfg
-        self.model = PinnNet(in_dim=1, out_dim=1, width=32, depth=2)
+        self.cfg, self.case = cfg, case
+        self.bc_left, self.bc_right = bc_left, bc_right
+        self.model = PinnNet(in_dim=1, out_dim=1, width=cfg.width, depth=cfg.depth)
         self.optimizer = torch.optim.Adam(self.model.parameters(), lr=cfg.lr)
 
-        # Collocation & BC points
-        self.E_fn, self.A_fn, self.f_fn = E_fn, A_fn, f_fn
-        self.L = 1.0
-        self.x_col = torch.linspace(0.0, self.L, cfg.n_collocations, dtype=torch.float32).reshape(-1, 1)
+        L = case.L
+        self.x_col = torch.linspace(0.0, L, cfg.n_collocations, dtype=torch.float32).reshape(-1, 1)
         self.x0 = torch.tensor([[0.0]], dtype=torch.float32)
-        self.xL = torch.tensor([[self.L]], dtype=torch.float32)
-        self.bc_left, self.bc_right = bc_left, bc_right
-
-        # Automatic displacement scaling for numerical stability
-        if cfg.normalize_u:
-            with torch.no_grad():
-                xs = torch.linspace(0.0, self.L, 256).reshape(-1,1)
-                EA = E_fn(xs) * A_fn(xs)
-                EA_mean = EA.abs().mean().clamp_min(1e-8)
-                f_mean = f_fn(xs).abs().mean()
-                # rough bound (Neumann part uses PL if provided)
-                P_R = (bc_right.P if bc_right.kind=="neumann" else 0.0)
-                self.u_scale = float((self.L*abs(P_R))/EA_mean + (self.L**2 * f_mean)/(2*EA_mean))
-                if self.u_scale == 0.0: self.u_scale = 1.0
-        else:
-            self.u_scale = 1.0
+        self.xL = torch.tensor([[L]], dtype=torch.float32)
+        self.u_scale = displacement_scale(case, bc_left, bc_right) if cfg.normalize_u else 1.0
 
     def u(self, x: torch.Tensor) -> torch.Tensor:
         """Physical displacement at physical points x of shape (n, 1)."""
-        x_in = (x - 0.5) / 0.5 if self.cfg.normalize_x else x  # [0, 1] -> [-1, 1]
+        half = 0.5 * self.case.L
+        x_in = (x - half) / half if self.cfg.normalize_x else x  # [0, L] -> [-1, 1]
         return self.u_scale * self.model(x_in)
 
     def compute_loss_terms(self):
@@ -180,8 +191,8 @@ class PINNTrainer:
             l_right: Right boundary condition loss
             loss_bc: Combined boundary condition loss
         """
-        E, A = self.E_fn, self.A_fn
-        loss_pde = (pde_residual(self.u, self.x_col, E, A, self.f_fn) ** 2).mean()
+        E, A = self.case.E, self.case.A
+        loss_pde = (pde_residual(self.u, self.x_col, E, A, self.case.f) ** 2).mean()
         l_left = (bc_residual(self.u, self.x0, self.bc_left, E, A) ** 2).mean()
         l_right = (bc_residual(self.u, self.xL, self.bc_right, E, A) ** 2).mean()
         loss_bc = l_left + l_right

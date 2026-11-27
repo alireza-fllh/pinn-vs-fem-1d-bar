@@ -1,9 +1,11 @@
-"""PINN residuals as pure functions of a displacement field u(x) (no network involved)."""
+"""PINN: residuals as pure functions of u(x), and the trainer's configuration contract."""
+from dataclasses import replace
+
 import pytest
 import torch
 
-from src.core import BCSpec, get_case
-from src.core.pinn import bc_residual, pde_residual
+from src.core import BCSpec, PINNConfig, PINNTrainer, get_case
+from src.core.pinn import bc_residual, displacement_scale, pde_residual
 
 X = torch.linspace(0.0, 1.0, 51, dtype=torch.float64).reshape(-1, 1)
 ONE = torch.ones_like
@@ -55,3 +57,58 @@ def test_bc_residual_uses_the_same_convention_at_left_end(bc):
     """u = 1 - x (EA = 1): u(0) = 1, N(0) = -1, 2 u(0) + N(0) = 1."""
     r = bc_residual(lambda x: 1.0 - x, torch.tensor([[0.0]], dtype=torch.float64), bc, E=ONE, A=ONE)
     torch.testing.assert_close(r, torch.zeros_like(r))
+
+
+# ---------------------------------------------------------------- trainer
+TIP = get_case("tip_load")
+CLAMP = BCSpec(kind="dirichlet", u=0.0)
+
+
+def _trainer(cfg=None, case=TIP, bc_left=CLAMP, bc_right=BCSpec(kind="neumann", P=0.6)):
+    return PINNTrainer(cfg or PINNConfig(), case, bc_left, bc_right)
+
+
+def test_trainer_honours_config():
+    t = _trainer(PINNConfig(width=16, depth=3, n_collocations=50, lr=3e-3))
+    linears = [m for m in t.model.modules() if isinstance(m, torch.nn.Linear)]
+    assert len(linears) == 3 + 1 and linears[0].out_features == 16
+    assert t.x_col.shape == (50, 1)
+    assert t.optimizer.param_groups[0]["lr"] == 3e-3
+
+
+def test_seed_controls_initialisation():
+    params = lambda seed: torch.cat([p.flatten() for p in _trainer(PINNConfig(seed=seed)).model.parameters()])
+    assert torch.equal(params(0), params(0)) and not torch.equal(params(0), params(1))
+
+
+def test_domain_and_input_normalisation_follow_bar_length():
+    t = _trainer(case=replace(TIP, L=2.0))
+    assert t.x_col.min() == 0.0 and t.x_col.max() == 2.0 and t.xL.item() == 2.0
+    t.model, t.u_scale = torch.nn.Identity(), 1.0           # expose the network input
+    x = torch.tensor([[0.0], [1.0], [2.0]])
+    torch.testing.assert_close(t.u(x), torch.tensor([[-1.0], [0.0], [1.0]]))
+
+
+@pytest.mark.parametrize("case, bc_left, bc_right, expected", [
+    (TIP, CLAMP, BCSpec(kind="neumann", P=0.6), 0.6),                          # P L / EA
+    (replace(TIP, L=2.0), CLAMP, BCSpec(kind="neumann", P=0.6), 1.2),
+    (TIP, BCSpec(kind="neumann", P=-1.0), BCSpec(kind="dirichlet", u=0.3), 1.3),  # left end counts too
+    (TIP, CLAMP, BCSpec(kind="robin", alpha=10.0, g=2.0), 2.0),                  # Robin end force g / beta
+    (get_case("body_force"), CLAMP, BCSpec(kind="neumann", P=0.0), 0.5),         # f L^2 / (2 EA)
+    (TIP, CLAMP, BCSpec(kind="neumann", P=0.0), 1.0),                            # nothing loads the bar
+])
+def test_displacement_scale(case, bc_left, bc_right, expected):
+    assert displacement_scale(case, bc_left, bc_right) == pytest.approx(expected)
+
+
+@pytest.mark.slow
+def test_tip_load_training_converges():
+    """u = P x / EA; the PINN must reach < 1 % relative L2 error (seeds 0-2 give 1.3e-3 to 3.3e-3)."""
+    P = 0.6
+    t = _trainer(PINNConfig(epochs=1500, w_bc=100.0))
+    for _ in range(t.cfg.epochs):
+        t.step()
+    x = torch.linspace(0.0, 1.0, 401).reshape(-1, 1)
+    with torch.no_grad():
+        u = t.u(x)
+    assert torch.linalg.norm(u - P * x) / torch.linalg.norm(P * x) < 1e-2
