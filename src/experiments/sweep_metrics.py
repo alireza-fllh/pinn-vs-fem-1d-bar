@@ -106,7 +106,7 @@ def train_eval_pinn(P_eval: float, seed:int, epochs:int, w_bc:float, lr:float, n
     # --- training loop with loss logging ---
     losses = []
     for _ in range(cfg.epochs):
-        loss, *_ = trainer.step()
+        loss = trainer.step()["total"]
         losses.append(loss)
 
     # --- predict on dense grid ---

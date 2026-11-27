@@ -124,8 +124,9 @@ def main():
 
 
     for ep in range(cfg.epochs):
-        tot, lpde, lL, lR = trainer.step()
-        losses.append([tot, lpde, lL, lR])
+        terms = trainer.step()
+        losses.append(list(terms.values()))
+        tot = terms["total"]
 
         if (ep + 1) % args.snap_every == 0:
             with torch.no_grad():
@@ -137,11 +138,12 @@ def main():
     # a) regular final predictions
     np.savez(outdir / f"pinn_{args.case}.npz",
             x=x_plot, u=snapshots[-1] if snapshots else np.array([]),
-            losses=np.array(losses, dtype=np.float32))
+            losses=np.array(losses, dtype=np.float32), loss_names=np.array(list(terms)))
 
     # b) training log with snapshots for animation/comparison
     np.savez(outdir / f"pinn_{args.case}_trainlog.npz",
             losses=np.array(losses, dtype=np.float32),
+            loss_names=np.array(list(terms)),   # column order of `losses`; total first
             x=x_plot,
             snaps_epochs=np.array(snap_epochs, dtype=np.int32),
             snaps=np.stack(snapshots) if snapshots else np.zeros((0, x_plot.size), dtype=np.float32))

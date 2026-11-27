@@ -162,3 +162,67 @@ def test_hetero_training_matches_fem_and_keeps_the_force_continuous():
     i = np.searchsorted(xf, 0.5)
     N_ref = abs((uf[i] - uf[i - 1]) / (xf[i] - xf[i - 1]) * HETERO.A(xf[i - 1:i])[0])  # E = 1 left of 0.5
     assert jump < 2e-2 * N_ref
+
+
+# ---------------------------------------------------------------- parametric u(x, P) and hybrid (data) loss
+PRANGE = (0.2, 1.0)
+
+
+def _tip_data(n=64, seed=0):
+    """Noise-free samples of u = P x over the training range, as [x, P] -> u."""
+    g = torch.Generator().manual_seed(seed)
+    X = torch.rand(n, 2, generator=g) * torch.tensor([1.0, PRANGE[1] - PRANGE[0]]) + torch.tensor([0.0, PRANGE[0]])
+    return X, X[:, :1] * X[:, 1:]
+
+
+def test_parametric_network_takes_P_as_extra_input():
+    assert _trainer(PINNConfig(P_range=PRANGE)).model.net[0].in_features == 2
+    assert _trainer(PINNConfig(P_range=PRANGE), case=HETERO).model.net[0].in_features == 3
+
+
+def test_parametric_output_scale_covers_the_whole_range():
+    assert _trainer(PINNConfig(P_range=(-1.5, 1.0))).u_scale == pytest.approx(1.5)
+
+
+def test_parametric_needs_a_neumann_right_end():
+    with pytest.raises(ValueError, match="Neumann"):
+        _trainer(PINNConfig(P_range=PRANGE), bc_right=BCSpec(kind="robin", alpha=1.0))
+
+
+def test_data_loss_needs_a_parametric_model():
+    with pytest.raises(ValueError, match="parametric"):
+        PINNTrainer(PINNConfig(), TIP, CLAMP, BCSpec(kind="neumann", P=0.6), data=_tip_data())
+
+
+@pytest.mark.parametrize("cfg, case, data, names", [
+    (PINNConfig(), TIP, None, ["pde", "bc_left", "bc_right"]),
+    (PINNConfig(), HETERO, None, ["pde", "bc_left", "bc_right", "interface"]),
+    (PINNConfig(P_range=PRANGE, w_data=1.0), TIP, _tip_data(), ["pde", "bc_left", "bc_right", "data"]),
+])
+def test_loss_terms_are_named_and_weighted(cfg, case, data, names):
+    t = PINNTrainer(cfg, case, CLAMP, BCSpec(kind="neumann", P=0.6), data=data)
+    terms = {k: v.item() for k, v in t.compute_loss_terms().items()}
+    logged = t.step()                                    # computed before the parameter update
+    assert list(terms) == names and list(logged) == ["total"] + names
+    expected = terms["pde"] + cfg.w_bc * sum(terms[k] for k in names if k.startswith(("bc", "inter"))) \
+        + cfg.w_data * terms.get("data", 0.0)
+    assert logged["total"] == pytest.approx(expected, rel=1e-6)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("w_data, P_hi", [(0.0, 1.0), (1.0, 1.0), (1.0, 1.4)])
+def test_parametric_tip_load_is_accurate_wherever_physics_is_enforced(w_data, P_hi):
+    """Physics-only (w_data = 0) or hybrid u(x, P). Data covers P in [0.2, 1] only, but the
+    residuals need no labels and are enforced on P_range = [0.2, P_hi]: with P_hi = 1.4 the
+    model stays accurate at P = 1.2, beyond the data (measured 2e-3 to 9e-3 over 3 seeds;
+    4e-2 to 2e-1 when P = 1.2 lies outside P_range). w_bc = 1 balances PDE and BC terms here."""
+    data = _tip_data(n=400) if w_data else None
+    t = PINNTrainer(PINNConfig(P_range=(PRANGE[0], P_hi), w_data=w_data, w_bc=1.0, epochs=3000),
+                    TIP, CLAMP, BCSpec(kind="neumann", P=0.6), data=data)
+    for _ in range(t.cfg.epochs):
+        t.step()
+    x = torch.linspace(0.0, 1.0, 401).reshape(-1, 1)
+    for P in (0.3, 0.6, 0.9) + ((1.2,) if P_hi > 1.2 else ()):
+        with torch.no_grad():
+            u = t.u(x, torch.full_like(x, P))
+        assert torch.linalg.norm(u - P * x) / torch.linalg.norm(P * x) < 2e-2, P

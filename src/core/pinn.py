@@ -16,7 +16,8 @@ Author: Alireza Fallahnejad
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from typing import Optional
 
 import torch
 import torch.nn as nn
@@ -136,13 +137,16 @@ class PINNConfig:
     Args:
         width: Hidden layer width
         depth: Number of hidden layers
-        n_collocations: Number of collocation points for PDE residual
-        w_bc: Weight factor for boundary condition loss terms
+        n_collocations: Number of collocation points in x for the PDE residual
+        w_bc: Weight of the boundary (and interface) loss terms
         epochs: Number of training epochs
         lr: Learning rate for Adam optimizer
         seed: Random seed for reproducibility
         normalize_x: Whether to map x in [0, L] to [-1, 1]
         normalize_u: Whether to scale the output by `displacement_scale`
+        P_range: If set, learn u(x, P) for tip loads P in this range (parametric PINN)
+        n_P: Number of P values the residuals are enforced at (parametric only)
+        w_data: Weight of the supervised data loss (hybrid PINN; needs data)
     """
     width: int = 32
     depth: int = 2
@@ -153,77 +157,110 @@ class PINNConfig:
     seed: int = 0
     normalize_x: bool = True
     normalize_u: bool = True
+    P_range: Optional[tuple[float, float]] = None
+    n_P: int = 11
+    w_data: float = 0.0
 
 
 class PINNTrainer:
     """
     PINN training manager for 1D elastic bar problems.
 
+    Three modes share one network and loss:
+    - per-instance: u(x) for the given BCs (physics only);
+    - parametric (cfg.P_range): u(x, P) where P is the right-end tip load N(L) = P,
+      with residuals enforced on an (x, P) grid (physics only);
+    - hybrid (parametric + data): adds w_data * mean (u(x, P) - u_obs)^2.
+
     Material interfaces x_i (where EA jumps) are handled by giving the network the
     extra inputs |x - x_i|, so u' may jump there, and by penalising the jump of the
     axial force [[N]] at x_i with the boundary-condition weight.
-
-    Handles the complete training workflow including:
-    - Loss function computation (PDE + boundary conditions)
-    - Automatic differentiation for physics residuals
-    - Input/output normalization
-    - Gradient-based optimization
 
     Args:
         cfg: Training configuration
         case: Material, geometry and distributed load
         bc_left: Left boundary condition specification
-        bc_right: Right boundary condition specification
+        bc_right: Right boundary condition (its P is ignored when parametric)
+        data: Optional (X, Y) with X = [x, P] of shape (n, 2) and Y = u of shape (n, 1)
     """
-    def __init__(self, cfg: PINNConfig, case: Case, bc_left: BCSpec, bc_right: BCSpec):
+    def __init__(self, cfg: PINNConfig, case: Case, bc_left: BCSpec, bc_right: BCSpec, data=None):
+        self.parametric = cfg.P_range is not None
+        if self.parametric and bc_right.kind != "neumann":
+            raise ValueError("A parametric PINN varies the tip load P: the right end must be Neumann")
+        if data is not None and not self.parametric:
+            raise ValueError("A data loss needs a parametric PINN u(x, P): set P_range")
+
         torch.manual_seed(cfg.seed)
         self.cfg, self.case = cfg, case
         self.bc_left, self.bc_right = bc_left, bc_right
-        self.model = PinnNet(in_dim=1 + len(case.interfaces), out_dim=1,
-                             width=cfg.width, depth=cfg.depth)
+        n_in = 1 + len(case.interfaces) + int(self.parametric)
+        self.model = PinnNet(in_dim=n_in, out_dim=1, width=cfg.width, depth=cfg.depth)
         self.optimizer = torch.optim.Adam(self.model.parameters(), lr=cfg.lr)
 
-        L = case.L
-        self.x_col = torch.linspace(0.0, L, cfg.n_collocations, dtype=torch.float32).reshape(-1, 1)
-        self.x0 = torch.tensor([[0.0]], dtype=torch.float32)
-        self.xL = torch.tensor([[L]], dtype=torch.float32)
+        L, f32 = case.L, torch.float32
         eps = 1e-5 * L
-        self.x_iface = torch.tensor([[xi + s] for xi in case.interfaces for s in (-eps, eps)],
-                                    dtype=torch.float32).reshape(-1, 1)
-        self.u_scale = displacement_scale(case, bc_left, bc_right) if cfg.normalize_u else 1.0
+        x_col = torch.linspace(0.0, L, cfg.n_collocations, dtype=f32).reshape(-1, 1)
+        x_iface = torch.tensor([[xi + s] for xi in case.interfaces for s in (-eps, eps)],
+                               dtype=f32).reshape(-1, 1)
+        if self.parametric:
+            P_lo, P_hi = cfg.P_range
+            P_grid = torch.linspace(P_lo, P_hi, cfg.n_P, dtype=f32).reshape(-1, 1)
+            self.x_col = x_col.repeat(cfg.n_P, 1)
+            self.P_col = P_grid.repeat_interleave(cfg.n_collocations, dim=0)
+            self.x0, self.xL, self.P_bc = torch.zeros_like(P_grid), torch.full_like(P_grid, L), P_grid
+            self.x_iface = x_iface.repeat(cfg.n_P, 1)
+            self.P_iface = P_grid.repeat_interleave(len(x_iface), dim=0)
+            bc_scale = replace(bc_right, P=max(abs(P_lo), abs(P_hi)))
+        else:
+            self.x_col, self.x_iface = x_col, x_iface
+            self.x0, self.xL = torch.tensor([[0.0]], dtype=f32), torch.tensor([[L]], dtype=f32)
+            self.P_col = self.P_bc = self.P_iface = None
+            bc_scale = bc_right
+        self.u_scale = displacement_scale(case, bc_left, bc_scale) if cfg.normalize_u else 1.0
+        self.data = None if data is None else tuple(torch.as_tensor(a, dtype=f32) for a in data)
 
-    def u(self, x: torch.Tensor) -> torch.Tensor:
-        """Physical displacement at physical points x of shape (n, 1)."""
+    def u(self, x: torch.Tensor, P: Optional[torch.Tensor] = None) -> torch.Tensor:
+        """Physical displacement at physical points x of shape (n, 1) (and tip loads P, parametric)."""
         half = 0.5 * self.case.L
         x_in = (x - half) / half if self.cfg.normalize_x else x  # [0, L] -> [-1, 1]
-        if self.case.interfaces:
-            x_in = torch.cat([x_in] + [(x - xi).abs() / half for xi in self.case.interfaces], dim=1)
+        features = [x_in] + [(x - xi).abs() / half for xi in self.case.interfaces]
+        if self.parametric:
+            P_lo, P_hi = self.cfg.P_range
+            features.append((P - 0.5 * (P_lo + P_hi)) / (0.5 * (P_hi - P_lo)))  # range -> [-1, 1]
+        x_in = torch.cat(features, dim=1) if len(features) > 1 else x_in
         return self.u_scale * self.model(x_in)
 
-    def compute_loss_terms(self):
-        """
-        Compute all loss components.
+    def _field(self, P):
+        """u as a function of x alone, at fixed tip loads P (one per point)."""
+        return lambda x: self.u(x, P)
 
-        Returns:
-            loss_pde: PDE residual loss
-            l_left: Left boundary condition loss
-            l_right: Right boundary condition loss
-            loss_bc: Combined boundary (and interface flux-continuity) loss
-        """
+    def compute_loss_terms(self) -> dict[str, torch.Tensor]:
+        """Unweighted loss terms: pde, bc_left, bc_right [, interface] [, data]."""
         E, A = self.case.E, self.case.A
-        loss_pde = (pde_residual(self.u, self.x_col, E, A, self.case.f) ** 2).mean()
-        l_left = (bc_residual(self.u, self.x0, self.bc_left, E, A) ** 2).mean()
-        l_right = (bc_residual(self.u, self.xL, self.bc_right, E, A) ** 2).mean()
-        loss_bc = l_left + l_right
+        bc_right = replace(self.bc_right, P=self.P_bc) if self.parametric else self.bc_right
+        terms = {
+            "pde": (pde_residual(self._field(self.P_col), self.x_col, E, A, self.case.f) ** 2).mean(),
+            "bc_left": (bc_residual(self._field(self.P_bc), self.x0, self.bc_left, E, A) ** 2).mean(),
+            "bc_right": (bc_residual(self._field(self.P_bc), self.xL, bc_right, E, A) ** 2).mean(),
+        }
         if self.case.interfaces:
-            loss_bc = loss_bc + (interface_residual(self.u, self.x_iface, E, A) ** 2).sum()
+            jump = interface_residual(self._field(self.P_iface), self.x_iface, E, A)
+            terms["interface"] = (jump ** 2).mean()
+        if self.data is not None:
+            X, Y = self.data
+            terms["data"] = ((self.u(X[:, :1], X[:, 1:]) - Y) ** 2).mean()
+        return terms
 
-        return loss_pde, l_left, l_right, loss_bc
-
-    def step(self):
+    def step(self) -> dict[str, float]:
+        """One optimiser step; returns the total and the unweighted terms (before the update)."""
         self.optimizer.zero_grad()
-        lpde, lL, lR, lbc = self.compute_loss_terms()
-        loss = lpde + self.cfg.w_bc * lbc
+        terms = self.compute_loss_terms()
+        bc = terms["bc_left"] + terms["bc_right"]
+        if "interface" in terms:
+            bc = bc + terms["interface"]
+        loss = terms["pde"] + self.cfg.w_bc * bc
+        if "data" in terms:
+            loss = loss + self.cfg.w_data * terms["data"]
         loss.backward()
         self.optimizer.step()
-        return float(loss.item()), float(lpde.item()), float(lL.item()), float(lR.item())
+        return {"total": loss.item(), **{k: v.item() for k, v in terms.items()}}
