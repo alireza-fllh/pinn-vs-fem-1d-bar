@@ -37,6 +37,12 @@ def main():
     ap.add_argument("--depth", type=int, default=2)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--snap-every", type=int, default=5, help="save a prediction every k epochs")
+    ap.add_argument("--P-range", type=float, nargs=2, default=None, metavar=("LO", "HI"),
+                    help="learn u(x, P) for tip loads P in [LO, HI] (parametric PINN)")
+    ap.add_argument("--n-P", type=int, default=11, help="P values the residuals are enforced at")
+    ap.add_argument("--data", default=None, help="dataset npz (X = [x, P], Y = u) for a data loss")
+    ap.add_argument("--w-data", type=float, default=0.0, help="weight of the data loss (hybrid)")
+    ap.add_argument("--name", default="pinn", help="model name, prefix of the output files")
 
     add_bc_args(ap)
 
@@ -57,46 +63,44 @@ def main():
         width=args.width, depth=args.depth, n_collocations=args.n_col, w_bc=args.w_bc,
         epochs=args.epochs, lr=args.lr, seed=args.seed,
         normalize_x=args.normalize_x, normalize_u=args.normalize_u,
+        P_range=tuple(args.P_range) if args.P_range else None, n_P=args.n_P, w_data=args.w_data,
     )
-    trainer = PINNTrainer(cfg, case, bc_left=bc_left, bc_right=bc_right)
+    data = None
+    if args.data:
+        d = np.load(args.data)
+        data = (d["X"], d["Y"])
+    trainer = PINNTrainer(cfg, case, bc_left=bc_left, bc_right=bc_right, data=data)
 
     outdir = Path(args.out)
     outdir.mkdir(parents=True, exist_ok=True)
 
-    losses = []
-    snapshots = []     # list of arrays u(x) over time
-    snap_epochs = []   # matching epoch numbers
-
-    # fixed grid for visualization
+    # predictions on a fixed grid, at the right-end tip load if the model is parametric
     x_plot = np.linspace(0.0, case.L, 401).astype(np.float32)
     x_plot_t = torch.from_numpy(x_plot[:, None])
+    P_plot = torch.full_like(x_plot_t, bc_right.P) if trainer.parametric else None
 
-
+    losses, snapshots, snap_epochs = [], [], []
     for ep in range(cfg.epochs):
         terms = trainer.step()
         losses.append(list(terms.values()))
-        tot = terms["total"]
-
         if (ep + 1) % args.snap_every == 0:
             with torch.no_grad():
-                u = trainer.u(x_plot_t).numpy().squeeze()
-            snapshots.append(u)
+                snapshots.append(trainer.u(x_plot_t, P_plot).numpy().squeeze())
             snap_epochs.append(ep + 1)
-            print(f"[PINN] snapshot @ epoch {ep+1}: total={tot:.3e}")
+        if (ep + 1) % 1000 == 0:
+            print(f"[{args.name}] epoch {ep + 1}: total loss={terms['total']:.3e}")
 
-    # a) regular final predictions
-    np.savez(outdir / f"pinn_{args.case}.npz",
-            x=x_plot, u=snapshots[-1] if snapshots else np.array([]),
-            losses=np.array(losses, dtype=np.float32), loss_names=np.array(list(terms)))
-
-    # b) training log with snapshots for animation/comparison
-    np.savez(outdir / f"pinn_{args.case}_trainlog.npz",
-            losses=np.array(losses, dtype=np.float32),
-            loss_names=np.array(list(terms)),   # column order of `losses`; total first
-            x=x_plot,
-            snaps_epochs=np.array(snap_epochs, dtype=np.int32),
-            snaps=np.stack(snapshots) if snapshots else np.zeros((0, x_plot.size), dtype=np.float32))
-    print(f"[PINN] saved train log → {outdir}/pinn_{args.case}_trainlog.npz")
+    log_path = outdir / f"{args.name}_{args.case}_trainlog.npz"
+    extra = {"P_range": np.array(cfg.P_range)} if trainer.parametric else {}
+    np.savez(log_path,
+             losses=np.array(losses, dtype=np.float32),
+             loss_names=np.array(list(terms)),   # column order of `losses`; total first
+             x=x_plot,
+             P=float(bc_right.P) if bc_right.kind == "neumann" else np.nan,
+             snaps_epochs=np.array(snap_epochs, dtype=np.int32),
+             snaps=np.stack(snapshots) if snapshots else np.zeros((0, x_plot.size), dtype=np.float32),
+             **extra)
+    print(f"[{args.name}] saved train log -> {log_path}")
 
 
 if __name__ == "__main__":

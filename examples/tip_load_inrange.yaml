@@ -7,15 +7,20 @@ fem:
   u0: 0.0
   PL: 0.60
 
-pinn:
-  epochs: 1200
-  w_bc: 100
+pinn:                     # physics only, no data
+  P_range: [0.2, 1.4]     # learn u(x, P); the physics may extend beyond the data range
+  n_P: 11
+  epochs: 3000
+  w_bc: 1                 # parametric PINN: w_bc = 1 balances PDE and BC terms
   lr: 1.0e-3
   ncol: 200
   snap: 20
   seed: 0
   normalize_x: true
   normalize_u: true
+
+hybrid:                   # same PINN + data loss on the dataset below
+  w_data: 1.0
 
 dataset:
   n_configs: 40

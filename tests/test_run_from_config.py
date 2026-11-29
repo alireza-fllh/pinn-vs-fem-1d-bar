@@ -72,7 +72,7 @@ def test_commands_use_the_running_interpreter(monkeypatch, capsys, tmp_path):
 def test_robin_and_bb_settings_are_forwarded(monkeypatch, capsys, tmp_path):
     cfg = _tip_cfg(tmp_path)
     cfg["fem"].update(right_type="robin", alphaL=10.0, gL=0.5)
-    del cfg["fem"]["PL"], cfg["dataset"], cfg["bb"]
+    del cfg["fem"]["PL"], cfg["dataset"], cfg["bb"], cfg["hybrid"], cfg["pinn"]["P_range"]
     out = _dry_run(_write(tmp_path, cfg), monkeypatch, capsys)
     for stage in ("run_fem", "run_pinn"):
         line = next(l for l in out.splitlines() if stage in l)
@@ -90,3 +90,52 @@ def test_bb_without_dataset_is_an_error(monkeypatch, capsys, tmp_path):
     del cfg["dataset"]
     with pytest.raises(SystemExit, match="dataset"):
         _dry_run(_write(tmp_path, cfg), monkeypatch, capsys)
+
+
+def _surrogate_cfg(tmp_path):
+    cfg = _tip_cfg(tmp_path)
+    cfg["pinn"].update(P_range=[0.2, 1.4], n_P=7, w_bc=1, epochs=3000)
+    cfg["hybrid"] = dict(w_data=2.0, epochs=4000)
+    return cfg
+
+
+def _line(out, needle):
+    return next(l for l in out.splitlines() if needle in l)
+
+
+def test_parametric_pinn_and_hybrid_commands(monkeypatch, capsys, tmp_path):
+    cfg = _surrogate_cfg(tmp_path)
+    out = _dry_run(_write(tmp_path, cfg), monkeypatch, capsys)
+    pinn = _line(out, "--name pinn")
+    hybrid = _line(out, "--name hybrid")
+    assert "--P-range 0.2 1.4" in pinn and "--n-P 7" in pinn and "--data" not in pinn
+    assert "--P-range 0.2 1.4" in hybrid and "--epochs 4000" in hybrid          # override
+    assert "--w-data 2.0" in hybrid and "--data data/supervised/dataset_tip_load_" in hybrid
+    stages = [l.split()[3] for l in out.splitlines() if l.startswith("[run]")]
+    assert stages.index("src.experiments.data_gen") < stages.index("src.training.run_pinn", 2)
+
+
+@pytest.mark.parametrize("change, message", [
+    (lambda c: c.pop("dataset") and c.pop("bb"), "dataset"),
+    (lambda c: c["pinn"].pop("P_range"), "P_range"),
+    (lambda c: c["fem"].update(right_type="robin", alphaL=1.0), "Neumann"),
+])
+def test_invalid_surrogate_setups_are_refused(change, message, monkeypatch, capsys, tmp_path):
+    cfg = _surrogate_cfg(tmp_path)
+    change(cfg)
+    with pytest.raises(SystemExit, match=message):
+        _dry_run(_write(tmp_path, cfg), monkeypatch, capsys)
+
+
+def test_hero_uses_a_metrics_file_only_when_configured(monkeypatch, capsys, tmp_path):
+    """A global metrics.csv from another experiment must not leak into this figure."""
+    metrics = tmp_path / "metrics.csv"
+    metrics.write_text("exp,P,M,sigma,seed,model,rel_L2\n")
+    monkeypatch.chdir(tmp_path)                       # make data/outputs/metrics.csv exist here
+    (tmp_path / "data/outputs").mkdir(parents=True)
+    (tmp_path / "data/outputs/metrics.csv").write_text("stale")
+    cfg = yaml.safe_load((Path(__file__).parents[1] / "examples/tip_load_inrange.yaml").read_text())
+    cfg["outdir"] = str(tmp_path / "out")
+    assert "--metrics-csv" not in _line(_dry_run(_write(tmp_path, cfg), monkeypatch, capsys), "hero_figure")
+    cfg["hero"]["metrics_csv"] = str(metrics)
+    assert f"--metrics-csv {metrics}" in _line(_dry_run(_write(tmp_path, cfg), monkeypatch, capsys), "hero_figure")
