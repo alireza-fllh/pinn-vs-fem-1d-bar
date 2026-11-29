@@ -20,4 +20,4 @@ pinn:
 
 # No tip load (Robin right end), so no dataset/BB stages.
 hero:
-  enabled: false   # TODO(step 4.2): hero figure without a BB panel
+  enabled: true

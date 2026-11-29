@@ -10,6 +10,7 @@ Author: Alireza Fallahnejad
 from __future__ import annotations
 
 import argparse
+import json
 from pathlib import Path
 
 import numpy as np
@@ -65,10 +66,12 @@ def main():
         normalize_x=args.normalize_x, normalize_u=args.normalize_u,
         P_range=tuple(args.P_range) if args.P_range else None, n_P=args.n_P, w_data=args.w_data,
     )
-    data = None
+    data, extra = None, {}
     if args.data:
         d = np.load(args.data)
         data = (d["X"], d["Y"])
+        meta = json.loads(str(d["meta"]))
+        extra["data_P_range"] = np.array([meta["P_low"], meta["P_high"]])
     trainer = PINNTrainer(cfg, case, bc_left=bc_left, bc_right=bc_right, data=data)
 
     outdir = Path(args.out)
@@ -91,12 +94,14 @@ def main():
             print(f"[{args.name}] epoch {ep + 1}: total loss={terms['total']:.3e}")
 
     log_path = outdir / f"{args.name}_{args.case}_trainlog.npz"
-    extra = {"P_range": np.array(cfg.P_range)} if trainer.parametric else {}
+    if trainer.parametric:
+        extra["P_range"] = np.array(cfg.P_range)
     np.savez(log_path,
              losses=np.array(losses, dtype=np.float32),
              loss_names=np.array(list(terms)),   # column order of `losses`; total first
              x=x_plot,
              P=float(bc_right.P) if bc_right.kind == "neumann" else np.nan,
+             w_bc=cfg.w_bc, w_data=cfg.w_data,
              snaps_epochs=np.array(snap_epochs, dtype=np.int32),
              snaps=np.stack(snapshots) if snapshots else np.zeros((0, x_plot.size), dtype=np.float32),
              **extra)

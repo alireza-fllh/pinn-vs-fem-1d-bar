@@ -183,11 +183,8 @@ def main():
     hero = cfg.get("hero", {"enabled": True})
     hero_cmd = None
     if hero.get("enabled", True):
-        hero_cmd = py + ["src.visualization.hero_figure",
-                         "--in-fem",  str(outdir / f"fem_{fem['case']}.csv"),
-                         "--in-pinn", str(outdir / f"pinn_{fem['case']}_trainlog.npz"),
-                         "--in-bb",   str(outdir / "bb_trainlog.npz"),
-                         "--out",     str(outdir / "hero")]
+        hero_cmd = py + ["src.visualization.hero_figure", "--run", str(outdir),
+                         "--case", str(fem["case"]), "--out", str(outdir / "hero")]
         if hero.get("metrics_csv"):                     # only an explicitly chosen sweep
             hero_cmd += ["--metrics-csv", str(hero["metrics_csv"])]
 

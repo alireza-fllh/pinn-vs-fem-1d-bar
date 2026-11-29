@@ -9,6 +9,7 @@ Author: Alireza Fallahnejad
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -91,7 +92,7 @@ def train_bb(npz_path, cfg: BBConfig, out_model, out_log) -> BBNet:
     the epoch mean. Predictions at P = cfg.p_eval are snapshotted every cfg.snap_every epochs.
 
     Args:
-        npz_path: Dataset with X = [x, P] of shape (n, 2) and Y = u of shape (n, 1)
+        npz_path: Dataset from data_gen.gen_dataset: X = [x, P] (n, 2), Y = u (n, 1), JSON meta
         cfg: Training configuration
         out_model: Checkpoint path (see `save_bb`)
         out_log: Training log path (losses, loss_names, snapshots)
@@ -103,6 +104,7 @@ def train_bb(npz_path, cfg: BBConfig, out_model, out_log) -> BBNet:
     data = np.load(npz_path)
     X = torch.tensor(data["X"], dtype=torch.float32)  # [x, P]
     Y = torch.tensor(data["Y"], dtype=torch.float32)  # u (noisy)
+    meta = json.loads(str(data["meta"]))
 
     model = BBNet(in_dim=2, width=cfg.width, depth=cfg.depth)
     opt = torch.optim.Adam(model.parameters(), lr=cfg.lr)
@@ -138,6 +140,7 @@ def train_bb(npz_path, cfg: BBConfig, out_model, out_log) -> BBNet:
              loss_names=np.array(["total", "data"]),
              x=x_plot.numpy().squeeze(),
              P=float(cfg.p_eval),
+             data_P_range=np.array([meta["P_low"], meta["P_high"]]),
              snaps=np.stack(snaps) if snaps else np.zeros((0, len(x_plot))),
              snaps_epochs=np.array(snap_epochs, dtype=np.int32))
     print(f"[BB] Saved train log to {out_log}")

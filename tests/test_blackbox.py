@@ -1,4 +1,6 @@
 """Black-box MLP: checkpoints carry their architecture, and an epoch is one pass over the data."""
+import json
+
 import numpy as np
 import pytest
 import torch
@@ -11,7 +13,8 @@ def dataset(tmp_path):
     rng = np.random.default_rng(0)
     X = np.c_[rng.uniform(0, 1, 100), rng.uniform(0.2, 1.0, 100)].astype(np.float32)
     path = tmp_path / "ds.npz"
-    np.savez(path, X=X, Y=(X[:, :1] * X[:, 1:]).astype(np.float32))
+    np.savez(path, X=X, Y=(X[:, :1] * X[:, 1:]).astype(np.float32),
+             meta=json.dumps(dict(P_low=0.2, P_high=1.0)))
     return path
 
 
@@ -45,3 +48,4 @@ def test_log_has_one_row_per_epoch_with_named_columns(dataset, tmp_path):
     assert list(log["loss_names"]) == ["total", "data"]
     assert log["losses"].shape == (4, 2)
     assert list(log["snaps_epochs"]) == [2, 4] and log["snaps"].shape == (2, log["x"].size)
+    assert list(log["data_P_range"]) == [0.2, 1.0]

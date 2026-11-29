@@ -18,4 +18,6 @@ def test_hybrid_run_writes_a_named_log(monkeypatch, tmp_path):
     assert list(log["loss_names"]) == ["total", "pde", "bc_left", "bc_right", "data"]
     assert log["losses"].shape == (4, 5) and list(log["snaps_epochs"]) == [2, 4]
     assert float(log["P"]) == 1.2 and list(log["P_range"]) == [0.2, 1.4]
+    assert float(log["w_bc"]) == 50.0 and float(log["w_data"]) == 1.0      # for truthful legends
+    assert list(log["data_P_range"]) == [0.2, 1.0]                         # from the dataset metadata
     assert not (tmp_path / "pinn_tip_load.npz").exists()          # no duplicate final-prediction file

@@ -139,3 +139,10 @@ def test_hero_uses_a_metrics_file_only_when_configured(monkeypatch, capsys, tmp_
     assert "--metrics-csv" not in _line(_dry_run(_write(tmp_path, cfg), monkeypatch, capsys), "hero_figure")
     cfg["hero"]["metrics_csv"] = str(metrics)
     assert f"--metrics-csv {metrics}" in _line(_dry_run(_write(tmp_path, cfg), monkeypatch, capsys), "hero_figure")
+
+
+def test_hero_reads_the_run_directory(monkeypatch, capsys, tmp_path):
+    cfg = yaml.safe_load(Path("examples/hetero_robin.yaml").read_text())
+    cfg["outdir"] = str(tmp_path)
+    hero = _line(_dry_run(_write(tmp_path, cfg), monkeypatch, capsys), "hero_figure")
+    assert f"--run {tmp_path}" in hero and "--case hetero" in hero
