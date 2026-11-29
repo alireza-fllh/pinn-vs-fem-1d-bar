@@ -48,7 +48,7 @@ anim:
 	fi
 	$(PY) -m src.visualization.animate_joint --run $(RUN) --case $(CASE) --stride $(or $(STRIDE),1)
 
-# --------- Data-efficiency / noise sweep (~20 min on CPU) ----------
+# --------- Data-efficiency / noise sweep (~25 min on CPU) ----------
 sweep:
 	$(PY) -m src.experiments.sweep_metrics --out data/outputs/sweep
 	$(PY) -m src.visualization.plot_metrics --csv data/outputs/sweep/metrics.csv

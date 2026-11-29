@@ -146,3 +146,22 @@ def test_hero_reads_the_run_directory(monkeypatch, capsys, tmp_path):
     cfg["outdir"] = str(tmp_path)
     hero = _line(_dry_run(_write(tmp_path, cfg), monkeypatch, capsys), "hero_figure")
     assert f"--run {tmp_path}" in hero and "--case hetero" in hero
+
+
+SURROGATE_EXAMPLES = [p for p in EXAMPLES if "dataset" in yaml.safe_load(p.read_text())]
+
+
+@pytest.mark.parametrize("cfg_path", SURROGATE_EXAMPLES, ids=lambda p: p.stem)
+def test_examples_train_like_the_sweep(cfg_path):
+    """An example is one point of the sweep: same models, budgets and data, so they can't disagree."""
+    from src.experiments.sweep_metrics import build_parser
+    sweep = build_parser().parse_args([])
+    cfg = yaml.safe_load(cfg_path.read_text())
+    pinn, bb, ds = cfg["pinn"], cfg["bb"], cfg["dataset"]
+    assert (pinn["epochs"], pinn["w_bc"], pinn["lr"], pinn["ncol"], pinn["P_range"], pinn["n_P"]) == \
+        (sweep.pinn_epochs, sweep.pinn_wbc, sweep.pinn_lr, sweep.pinn_ncol, sweep.P_range, sweep.n_P)
+    assert cfg["hybrid"]["w_data"] == sweep.w_data
+    assert (bb["epochs"], bb["lr"], bb["width"], bb["depth"]) == \
+        (sweep.bb_epochs, sweep.bb_lr, sweep.bb_width, sweep.bb_depth)
+    assert (ds["n_configs"], ds["M"], ds["sigma"], ds["P_low"], ds["P_high"]) == \
+        (sweep.n_configs, sweep.M_ref, sweep.sigma_ref, sweep.P_low, sweep.P_high)

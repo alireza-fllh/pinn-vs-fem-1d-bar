@@ -50,7 +50,7 @@ def build_parser() -> argparse.ArgumentParser:
     # physics-informed models (pinn, hybrid)
     ap.add_argument("--P-range", type=float, nargs=2, default=[0.2, 1.4], help="physics P range")
     ap.add_argument("--n-P", type=int, default=11)
-    ap.add_argument("--pinn-epochs", type=int, default=3000)
+    ap.add_argument("--pinn-epochs", type=int, default=5000)
     ap.add_argument("--pinn-wbc", type=float, default=1.0)
     ap.add_argument("--pinn-lr", type=float, default=1e-3)
     ap.add_argument("--pinn-ncol", type=int, default=200)

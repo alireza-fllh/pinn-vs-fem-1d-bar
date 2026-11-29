@@ -61,7 +61,7 @@ class BBConfig:
         p_eval: Parameter value for evaluation snapshots
     """
     lr: float = 1e-3
-    epochs: int = 6000
+    epochs: int = 1000          # noise floor after ~200 epochs (sigma = 0.02 data)
     batch: int = 256
     width: int = 64
     depth: int = 4
