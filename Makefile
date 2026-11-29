@@ -1,8 +1,10 @@
-.PHONY: help setup example inrange extrap hero anim sweep format test test-all clean
+.PHONY: help setup example inrange extrap hero anim sweep reproduce format test test-all clean
 
 # --------- User knobs (override at CLI: make inrange CFG=examples/xyz.yaml) ----------
 PY      ?= python
 CFG     ?= examples/tip_load_inrange.yaml
+EXAMPLES = $(wildcard examples/*.yaml)
+OUT      = data/outputs
 
 # --------- Help ----------
 help:
@@ -13,6 +15,7 @@ help:
 	@echo "  make hero RUNS=\"<dir> [<dir>]\" CASE=<case> [METRICS=<metrics.csv>]  # hero figure"
 	@echo "  make anim RUN=<dir> CASE=<case> [STRIDE=k]                  # training GIF"
 	@echo "  make sweep                              # sweep + plot (data/outputs/sweep/)"
+	@echo "  make reproduce                          # everything + banners/ (~30 min on CPU)"
 	@echo "  make test                               # fast tests (what CI runs)"
 	@echo "  make test-all                           # also slow training tests"
 	@echo "  make setup | format | clean             # dev utilities"
@@ -50,8 +53,24 @@ anim:
 
 # --------- Data-efficiency / noise sweep (~25 min on CPU) ----------
 sweep:
-	$(PY) -m src.experiments.sweep_metrics --out data/outputs/sweep
-	$(PY) -m src.visualization.plot_metrics --csv data/outputs/sweep/metrics.csv
+	$(PY) -m src.experiments.sweep_metrics --out $(OUT)/sweep
+	$(PY) -m src.visualization.plot_metrics --csv $(OUT)/sweep/metrics.csv
+
+# --------- All examples, the sweep, and the README figures in banners/ ----------
+# Commit the banners from a clean tree: environment.txt records the commit (+ "-dirty").
+reproduce:
+	for cfg in $(EXAMPLES); do $(MAKE) example CFG=$$cfg || exit 1; done
+	$(MAKE) sweep
+	$(PY) -m src.visualization.plot_metrics --csv $(OUT)/sweep/metrics.csv --out banners
+	$(PY) -m src.visualization.hero_figure --case tip_load \
+	  --run $(OUT)/examples/tip_inrange $(OUT)/examples/tip_extrap \
+	  --metrics-csv $(OUT)/sweep/metrics.csv --out banners/hero_full
+	$(PY) -m src.visualization.animate_joint --case tip_load --run $(OUT)/examples/tip_extrap \
+	  --stride 5 --out banners/anim_joint_extrap
+	{ echo "commit   $$(git describe --always --dirty)"; echo "date     $$(date -u +%F)"; \
+	  echo "platform $$(uname -sm)"; $(PY) --version; \
+	  $(PY) -m pip list --format=freeze 2>/dev/null | grep -iE '^(numpy|torch|matplotlib|pyyaml)=='; \
+	} > banners/environment.txt
 
 # --------- Dev utilities ----------
 format:
