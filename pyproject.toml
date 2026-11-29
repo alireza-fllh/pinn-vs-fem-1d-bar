@@ -4,20 +4,22 @@ build-backend = "setuptools.build_meta"
 
 
 [project]
-name = "pinn-vs-fem-1d_elastic_bar"
-version = "1.0"
-description = "PINN vs FEM on a 1D elastic bar"
+name = "pinn-fem-1d-elastic-bar"
+version = "2.0.0"
+description = "Physics-informed vs data-driven surrogates for a 1D elastic bar, checked against FEM"
+readme = "README.md"
+license = {text = "MIT"}
+authors = [{name = "Alireza Fallahnejad"}]
 requires-python = ">=3.10"
 dependencies = [
-"numpy",
-"scipy",
-"matplotlib",
+"numpy>=2.0",         # np.trapezoid
+"matplotlib>=3.7",    # legend loc="outside ..."
 "pyyaml",
 "torch",
 ]
 
 [project.optional-dependencies]
-dev = ["pytest"]
+dev = ["pytest>=9"]  # native `strict` option
 
 [tool.setuptools.packages.find]
 include = ["src*"]  # ship src as one package, not src-layout
@@ -29,3 +31,5 @@ line-length = 100
 [tool.pytest.ini_options]
 pythonpath = ["."]
 testpaths = ["tests"]
+strict = true
+markers = ["slow: long-running test (e.g. trains a network); skipped unless --runslow"]

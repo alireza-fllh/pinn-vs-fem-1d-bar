@@ -5,17 +5,22 @@ fem:
   left_type: dirichlet
   right_type: neumann
   u0: 0.0
-  PL: 0.00   # free tip
+  PL: 0.60   # body force + tip load inside the dataset range
 
-pinn:
-  epochs: 1500
-  w_bc: 100
+pinn:                     # physics only, no data
+  P_range: [0.2, 1.4]     # learn u(x, P); the physics may extend beyond the data range
+  n_P: 11
+  epochs: 5000            # error still falling at 5000 for every seed (3000: ~2x higher)
+  w_bc: 1                 # parametric PINN: w_bc = 1 balances PDE and BC terms
   lr: 1.0e-3
   ncol: 200
   snap: 20
   seed: 0
   normalize_x: true
   normalize_u: true
+
+hybrid:                   # same PINN + data loss on the dataset below
+  w_data: 1.0
 
 dataset:
   n_configs: 40
@@ -26,7 +31,7 @@ dataset:
   seed: 0
 
 bb:
-  epochs: 1500
+  epochs: 1000            # at the noise floor after ~200 epochs; flat up to 2000
   lr: 1.0e-3
   width: 64
   depth: 4

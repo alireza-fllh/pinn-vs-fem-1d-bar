@@ -5,11 +5,11 @@ fem:
   left_type: dirichlet
   right_type: robin
   u0: 0.0
-  H_right: 10.0         # Robin coefficient h (right end)
-  G_right: 0.0          # Robin inhomogeneity g
+  alphaL: 10.0          # Robin: alpha u + N = g at x = L (wall spring k = 10)
+  gL: 0.0
 
 pinn:
-  epochs: 2000
+  epochs: 5000          # interface-aware PINN needs ~5k epochs (all seeds < 1e-2 rel. L2)
   w_bc: 100
   lr: 1.0e-3
   ncol: 300
@@ -18,20 +18,6 @@ pinn:
   normalize_x: true
   normalize_u: true
 
-dataset:
-  n_configs: 40
-  M: 40
-  P_low: 0.2
-  P_high: 1.0
-  sigma: 0.03
-  seed: 1
-
-bb:
-  epochs: 2000
-  lr: 1.0e-3
-  width: 64
-  depth: 4
-  snap: 20
-
+# No tip load (Robin right end), so no dataset/BB stages.
 hero:
   enabled: true

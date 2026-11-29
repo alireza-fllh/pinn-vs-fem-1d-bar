@@ -1,13 +1,6 @@
 """
-Experiment orchestration and comparative analysis tools.
+Experiment scripts (run with python -m src.experiments.<script>).
 
-This module provides functionality for:
-- Dataset generation for supervised learning experiments
-- Comparative analysis between PINN and black-box approaches  
-- Parameter sweeps and performance evaluation
-
-Author: Alireza Fallahnejad
+data_gen: supervised datasets; run_from_config: YAML pipelines; sweep_metrics:
+data-efficiency / noise sweep. Nothing is imported here, so `python -m` runs cleanly.
 """
-from .data_gen import gen_dataset
-
-__all__ = ["gen_dataset"]

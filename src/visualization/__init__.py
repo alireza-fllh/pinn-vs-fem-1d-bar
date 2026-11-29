@@ -1,15 +1,7 @@
 """
-Visualization utilities for PINN vs FEM comparison.
+Plotting scripts (run with python -m src.visualization.<script>).
 
-Provides plotting and animation capabilities for analyzing training dynamics,
-prediction accuracy, and comparative performance between physics-informed
-neural networks and finite element methods.
-
-Author: Alireza Fallahnejad
-
-Modules (run as scripts, e.g. python -m src.visualization.hero_figure):
-    hero_figure: composite FEM / PINN / black-box figure
-    plot_metrics: data-efficiency and noise-robustness plots
+hero_figure: FEM / PINN / hybrid / black-box comparison for one example run;
+plot_metrics: data-efficiency and noise sweep; animate_joint: training-dynamics GIF.
+Nothing is imported here, so `python -m` runs cleanly.
 """
-
-__all__ = []

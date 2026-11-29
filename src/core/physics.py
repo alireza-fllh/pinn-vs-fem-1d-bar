@@ -1,81 +1,104 @@
 """
-Physics definitions for 1D elastic bar problems.
+Benchmark cases for the 1D elastic bar  -(E A u')' = f  on (0, L).
 
-Provides predefined material properties, loading functions, and case configurations
-for common benchmark problems.
+Each `Case` is the single source of truth for the material E(x), the cross-section
+A(x) and the distributed axial load f(x) (force per unit length). The coefficient
+functions are backend-agnostic: given a NumPy array they return a NumPy array (FEM),
+given a Torch tensor they return a tensor of the same dtype (PINN, autograd-friendly).
 
 Author: Alireza Fallahnejad
 """
 
 from __future__ import annotations
+
 import math
+from dataclasses import dataclass
+from typing import Callable
+
+import numpy as np
 import torch
 
 
+def _xp(x):
+    """Array namespace of `x`: torch for tensors, numpy otherwise."""
+    return torch if isinstance(x, torch.Tensor) else np
+
+
 # -----------------------------
-# Material property functions
+# Coefficient functions
 # -----------------------------
 
-def constant_E(x):
-    """Constant Young's modulus E = 1.0"""
-    return torch.ones_like(x)
+def unit(x):
+    """Constant 1 (unit modulus, unit area or unit load)."""
+    return _xp(x).ones_like(x)
 
-def constant_A(x):
-    """Constant cross-sectional area A = 1.0"""
-    return torch.ones_like(x)
+
+def zero(x):
+    """Constant 0 (no distributed load)."""
+    return _xp(x).zeros_like(x)
+
+
+X_INTERFACE = 0.5  # material interface of the two-layer bar
+
 
 def E_two_layer(x):
-    """Piecewise Young's modulus: E = 1.0 for x < 0.5, E = 3.0 for x >= 0.5"""
-    return torch.where(x < 0.5, torch.ones_like(x), 3.0 * torch.ones_like(x))
+    """E = 1 for x < 0.5 and E = 3 for x >= 0.5."""
+    xp = _xp(x)
+    one = xp.ones_like(x)
+    return xp.where(x < X_INTERFACE, one, 3.0 * one)
+
 
 def A_taper(x):
-    """Tapered cross-section: A(x) = 1 + 0.5*x"""
+    """Linearly tapered cross-section A = 1 + x/2."""
     return 1.0 + 0.5 * x
 
 
-# -----------------------------
-# Loading functions
-# -----------------------------
-
-def body_force_uniform(x):
-    """Uniform body force f = 1.0"""
-    return torch.ones_like(x)
-
-def body_force_zero(x):
-    """Zero body force f = 0.0"""
-    return torch.zeros_like(x)
-
-def body_force_sine(x):
-    """Sinusoidal body force f = 2*sin(2πx)"""
-    return 2.0 * torch.sin(2 * math.pi * x)
+def f_sine(x):
+    """Distributed load f = 2 sin(2 pi x)."""
+    return 2.0 * _xp(x).sin(2.0 * math.pi * x)
 
 
 # -----------------------------
-# Case configurations
+# Cases
 # -----------------------------
 
-def get_case_config(case: str):
+@dataclass(frozen=True)
+class Case:
     """
-    Get material and loading functions for predefined cases.
+    Material, geometry and distributed load of one benchmark.
 
     Args:
-        case: Case name ("body_force", "tip_load", "hetero")
-
-    Returns:
-        tuple: (E_fn, A_fn, f_fn, P_neumann)
+        name: Registry key.
+        E: Young's modulus E(x).
+        A: Cross-sectional area A(x).
+        f: Distributed axial load f(x), force per unit length.
+        interfaces: Points where E*A jumps; solvers must resolve them
+            (FEM node placement, PINN flux continuity).
+        L: Bar length.
+        P_default: Tip load EA u'(L) used when no right BC is given.
     """
-    if case == "body_force":
-        return constant_E, constant_A, body_force_uniform, 0.0
-    elif case == "tip_load":
-        return constant_E, constant_A, body_force_zero, 1.0
-    elif case == "hetero":
-        return E_two_layer, A_taper, body_force_sine, 0.0
-    else:
-        raise ValueError(f"Unknown case: {case}")
+    name: str
+    E: Callable
+    A: Callable
+    f: Callable
+    interfaces: tuple[float, ...] = ()
+    L: float = 1.0
+    P_default: float = 0.0
 
 
-# Legacy support (kept for backward compatibility)
-CASE_MAP = {
-    "body_force": lambda: (body_force_uniform, 0.0),
-    "tip_load": lambda: (body_force_zero, 1.0),
+CASES: dict[str, Case] = {
+    c.name: c
+    for c in (
+        Case("body_force", E=unit, A=unit, f=unit),
+        Case("tip_load", E=unit, A=unit, f=zero, P_default=1.0),
+        Case("hetero", E=E_two_layer, A=A_taper, f=f_sine, interfaces=(X_INTERFACE,)),
+    )
 }
+
+
+def get_case(name: str) -> Case:
+    """Look up a benchmark case by name."""
+    try:
+        return CASES[name]
+    except KeyError:
+        raise ValueError(f"Unknown case {name!r}; choose from {sorted(CASES)}") from None
