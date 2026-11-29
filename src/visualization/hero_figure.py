@@ -34,6 +34,7 @@ from src.visualization.style import MODELS, use_style
 
 use_style()
 ORDER = ("pinn", "hybrid", "bb")
+EPOCH_LABEL = "epoch  (BB: one pass over the data; PINNs: one full-batch step)"
 
 
 def short(model: str) -> str:
@@ -69,7 +70,8 @@ def panel_title(P, data_range) -> str:
     return f"{title}, {where} data range [{lo:g}, {hi:g}]"
 
 
-def _load_run(run_dir, case):
+def load_run(run_dir, case):
+    """FEM reference and the training logs of every model found in `run_dir`."""
     run = Path(run_dir)
     fem = np.loadtxt(run / f"fem_{case}.csv", delimiter=",", skiprows=1)
     logs = {}
@@ -99,16 +101,24 @@ def _plot_prediction(ax, run):
     ax.legend(fontsize=9)
 
 
-def _plot_training(ax, run):
+def error_curves(run):
+    """Per model: (snapshot epochs, relative L2 error of each snapshot vs FEM, legend label
+    'model: minimised loss')."""
+    curves = {}
     for m, log in run["logs"].items():
-        errs = [relative_l2(log["x"], s, run["x"], run["u"]) for s in log["snaps"]]
+        errs = np.array([relative_l2(log["x"], s, run["x"], run["u"]) for s in log["snaps"]])
         w_bc = float(log["w_bc"]) if "w_bc" in log else None
         w_data = float(log["w_data"]) if "w_data" in log else None
-        formula = loss_formula(list(log["loss_names"]), w_bc, w_data)
-        ax.plot(log["snaps_epochs"], errs, color=MODELS[m]["color"], label=f"{short(m)}: {formula}")
+        label = f"{short(m)}: {loss_formula(list(log['loss_names']), w_bc, w_data)}"
+        curves[m] = (np.asarray(log["snaps_epochs"]), errs, label)
+    return curves
+
+
+def _plot_training(ax, run):
+    for m, (epochs, errs, label) in error_curves(run).items():
+        ax.plot(epochs, errs, color=MODELS[m]["color"], label=label)
     ax.set_yscale("log")
-    ax.set(xlabel="epoch  (BB: one pass over the data; PINNs: one full-batch step)",
-           ylabel="relative L2 error",
+    ax.set(xlabel=EPOCH_LABEL, ylabel="relative L2 error",
            title="error during training" + (f" (P = {run['P']:g})" if run["P"] is not None else ""))
     ax.legend(fontsize=9, title="model: minimised loss", title_fontsize=9)
 
@@ -150,7 +160,7 @@ def _plot_sweep(ax, rows, cfg):
 
 def make_hero(runs, case, metrics_csv=None, title=None, out=None):
     """Build the figure for run directories `runs` (first one drives the training panel)."""
-    loaded = [_load_run(r, case) for r in runs]
+    loaded = [load_run(r, case) for r in runs]
     sweep = _load_sweep(metrics_csv, case) if metrics_csv else None
     n = len(loaded) + 1 + (sweep is not None)
     fig, axs = plt.subplots(math.ceil(n / 2), 2, figsize=(12.4, 4.4 * math.ceil(n / 2)),
