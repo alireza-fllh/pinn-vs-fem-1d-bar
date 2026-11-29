@@ -5,8 +5,8 @@ fem:
   left_type: dirichlet
   right_type: robin
   u0: 0.0
-  H_right: 10.0         # Robin coefficient h (right end)
-  G_right: 0.0          # Robin inhomogeneity g
+  alphaL: 10.0          # Robin: alpha u + N = g at x = L (wall spring k = 10)
+  gL: 0.0
 
 pinn:
   epochs: 5000          # interface-aware PINN needs ~5k epochs (all seeds < 1e-2 rel. L2)

@@ -34,6 +34,4 @@ bb:
 
 hero:
   enabled: true
-  # metrics_csv: data/outputs/metrics.csv   # optional
-  # rel_M: 20
-  # rel_sigma: 0.05
+  # metrics_csv: data/outputs/metrics.csv   # optional reliability panel
