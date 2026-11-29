@@ -1,7 +1,6 @@
 """
-Top-level package for the PINN–FEM 1D elastic bar project.
-Exposes subpackages: core, training, experiments, visualization.
-"""
-from . import core, training, experiments, visualization
+PINN vs black box vs FEM for a 1D elastic bar.
 
-__all__ = ["core", "training", "experiments", "visualization"]
+src.core holds the library (FEM, PINN, black box, cases, metrics); src.training,
+src.experiments and src.visualization hold command-line scripts.
+"""

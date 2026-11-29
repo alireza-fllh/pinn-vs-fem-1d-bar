@@ -3,7 +3,7 @@ import numpy as np
 import pytest
 import torch
 
-from src.training import BBConfig, BBNet, load_bb, train_bb
+from src.core import BBConfig, BBNet, load_bb, train_bb
 
 
 @pytest.fixture

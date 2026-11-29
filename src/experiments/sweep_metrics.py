@@ -25,9 +25,8 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from src.core import (CASES, BCSpec, FEMConfig, PINNConfig, PINNTrainer, get_case,
-                      relative_l2, solve_1d_bar)
-from src.training import BBConfig, train_bb
+from src.core import (CASES, BBConfig, BCSpec, FEMConfig, PINNConfig, PINNTrainer, get_case,
+                      relative_l2, solve_1d_bar, train_bb)
 
 from .data_gen import gen_dataset
 
