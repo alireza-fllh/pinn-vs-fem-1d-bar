@@ -1,8 +1,16 @@
 """
-Comprehensive parameter sweep and performance evaluation.
+Data-efficiency and noise sweep for the three surrogates of u(x, P).
 
-Conducts systematic studies comparing PINN and black-box model performance
-across different data efficiency and noise robustness scenarios.
+- bb:     black-box MLP, data only;
+- hybrid: parametric PINN + data loss;
+- pinn:   parametric PINN, physics only. It uses no data, so it is trained once per
+          seed and written with empty M / sigma (a data-independent baseline).
+
+The data-driven models are trained for every (M, sigma_ref) and (M_ref, sigma) pair
+(each pair once) and every seed. All models are evaluated at each P in --P-eval, inside
+and beyond the data range [P_low, P_high], by relative L2 error against a fine FEM
+solution. Writes metrics.csv (model, M, sigma, seed, P, rel_L2) and metrics.json
+(the sweep settings).
 
 Author: Alireza Fallahnejad
 """
@@ -10,198 +18,117 @@ Author: Alireza Fallahnejad
 from __future__ import annotations
 
 import argparse
+import csv
+import json
 from pathlib import Path
-from typing import List, Tuple
 
 import numpy as np
 import torch
 
-from src.core import BCSpec, FEMConfig, PINNConfig, PINNTrainer, get_case, relative_l2, solve_1d_bar
+from src.core import (CASES, BCSpec, FEMConfig, PINNConfig, PINNTrainer, get_case,
+                      relative_l2, solve_1d_bar)
 from src.training import BBConfig, train_bb
 
 from .data_gen import gen_dataset
 
-
-def fem_ref(P: float, N:int=400) -> Tuple[np.ndarray, np.ndarray]:
-    """Generate high-resolution FEM reference solution."""
-    cfg = FEMConfig(N=N)
-    x, u = solve_1d_bar(cfg,
-                        BCSpec(kind="dirichlet", u=0.0),
-                        BCSpec(kind="neumann", P=P))
-    return x, u
+CLAMP = BCSpec(kind="dirichlet", u=0.0)
 
 
-def train_eval_bb(dataset_npz: str, P_eval: float, seed:int,
-                  epochs:int, batch:int, lr:float, width:int, depth:int,
-                  outdir: Path)->float:
-    """
-    Train and evaluate black-box model on given dataset.
-
-    Args:
-        dataset_npz: Path to training dataset
-        P_eval: Parameter value for evaluation
-        seed: Random seed for reproducibility
-        epochs: Training epochs
-        batch: Batch size
-        lr: Learning rate
-        width: Network width
-        depth: Network depth
-        outdir: Output directory for model and logs
-
-    Returns:
-        Relative L2 error at the evaluation parameter
-    """
-    outdir.mkdir(parents=True, exist_ok=True)
-    model_path = outdir / f"bb_seed{seed}.pt"
-    log_path   = outdir / f"bb_seed{seed}_trainlog.npz"
-
-    cfg = BBConfig(lr=lr, epochs=epochs, batch=batch, width=width, depth=depth,
-                   seed=seed, p_eval=P_eval, snap_every=max(epochs//20,1))
-    model = train_bb(dataset_npz, cfg, str(model_path), str(log_path))
-
-    # eval on dense grid
-    x = torch.linspace(0,1,401).reshape(-1,1)
-    X = torch.cat([x, torch.full_like(x, P_eval)], dim=1)
-
-    with torch.no_grad(): u_bb = model(X).cpu().numpy().squeeze()
-    xf, uf = fem_ref(P_eval)
-    return relative_l2(x.numpy().squeeze(), u_bb, xf, uf)
-
-
-def train_eval_pinn(P_eval: float, seed:int, epochs:int, w_bc:float, lr:float, n_col:int,
-                    outdir: Path) -> float:
-    """
-    Train and evaluate PINN model for given parameter.
-
-    Args:
-        P_eval: Traction parameter for evaluation
-        seed: Random seed for reproducibility
-        epochs: Training epochs
-        w_bc: Boundary condition loss weight
-        lr: Learning rate
-        n_col: Number of collocation points
-        outdir: Output directory for results
-
-    Returns:
-        Relative L2 error against the FEM reference
-    """
-    outdir.mkdir(parents=True, exist_ok=True)
-
-    # PINN setup for tip_load with Dirichlet(0) at x=0 and Neumann(P_eval) at x=L
-    case = get_case("tip_load")
-    cfg = PINNConfig(epochs=epochs, w_bc=w_bc, lr=lr,
-                     n_collocations=n_col, normalize_x=True, normalize_u=True, seed=seed)
-    trainer = PINNTrainer(cfg, case,
-                          bc_left=BCSpec(kind="dirichlet", u=0.0),
-                          bc_right=BCSpec(kind="neumann", P=P_eval))
-
-    # --- training loop with loss logging ---
-    losses = []
-    for _ in range(cfg.epochs):
-        loss = trainer.step()["total"]
-        losses.append(loss)
-
-    # --- predict on dense grid ---
-    x = np.linspace(0,1,401).astype(np.float32)[:,None]
-    x_t = torch.from_numpy(x)
-    with torch.no_grad():
-        u_pinn = trainer.u(x_t).numpy().squeeze()
-
-    # --- reference FEM solution ---
-    xf, uf = fem_ref(P_eval)
-    rel_L2 = relative_l2(x.squeeze(), u_pinn, xf, uf)
-
-    # --- SAVE everything ---
-    np.savez(outdir / "results.npz",
-             losses=np.array(losses),
-             x=x.squeeze(),
-             u_pinn=u_pinn,
-             u_fem=uf,
-             xf=xf,
-             rel_L2=rel_L2,
-             P=P_eval,
-             seed=seed)
-
-    return rel_L2
-
-
-def main():
-    """
-    Execute comprehensive parameter sweep experiments.
-
-    Performs two types of systematic studies:
-    1. Data efficiency: Performance vs dataset size (M)
-    2. Noise robustness: Performance vs label noise (sigma)
-
-    Both PINN and black-box models are evaluated on each configuration
-    across multiple random seeds for statistical significance.
-    """
-    ap = argparse.ArgumentParser()
-    # sweeps
-    ap.add_argument("--P", type=float, default=0.6, help="evaluation P (in-range)")
-    ap.add_argument("--M-list", type=int, nargs="+", default=[5,10,20,40,80])
-    ap.add_argument("--sigma-list", type=float, nargs="+", default=[0.0,0.01,0.03,0.05,0.10])
-    ap.add_argument("--seeds", type=int, nargs="+", default=[0,1,2])
-    # dataset configs
-    ap.add_argument("--n-configs", type=int, default=40, help="distinct P samples for dataset")
-    # BB hyperparams
-    ap.add_argument("--bb-epochs", type=int, default=4000)
+def build_parser() -> argparse.ArgumentParser:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--case", choices=sorted(CASES), default="tip_load")
+    # sweep grid
+    ap.add_argument("--M-list", type=int, nargs="+", default=[5, 10, 20, 40, 80])
+    ap.add_argument("--sigma-list", type=float, nargs="+", default=[0.0, 0.01, 0.02, 0.05, 0.1])
+    ap.add_argument("--M-ref", type=int, default=40, help="M of the noise sweep")
+    ap.add_argument("--sigma-ref", type=float, default=0.02, help="sigma of the data-efficiency sweep")
+    ap.add_argument("--seeds", type=int, nargs="+", default=[0, 1, 2, 3, 4])
+    ap.add_argument("--P-eval", type=float, nargs="+", default=[0.3, 0.6, 0.9, 1.2])
+    # data
+    ap.add_argument("--n-configs", type=int, default=40, help="distinct P samples per dataset")
+    ap.add_argument("--P-low", type=float, default=0.2)
+    ap.add_argument("--P-high", type=float, default=1.0)
+    # physics-informed models (pinn, hybrid)
+    ap.add_argument("--P-range", type=float, nargs=2, default=[0.2, 1.4], help="physics P range")
+    ap.add_argument("--n-P", type=int, default=11)
+    ap.add_argument("--pinn-epochs", type=int, default=3000)
+    ap.add_argument("--pinn-wbc", type=float, default=1.0)
+    ap.add_argument("--pinn-lr", type=float, default=1e-3)
+    ap.add_argument("--pinn-ncol", type=int, default=200)
+    ap.add_argument("--w-data", type=float, default=1.0, help="hybrid data-loss weight")
+    # black box
+    ap.add_argument("--bb-epochs", type=int, default=1000)
     ap.add_argument("--bb-batch", type=int, default=256)
     ap.add_argument("--bb-lr", type=float, default=1e-3)
     ap.add_argument("--bb-width", type=int, default=64)
     ap.add_argument("--bb-depth", type=int, default=4)
-    # PINN hyperparams
-    ap.add_argument("--pinn-epochs", type=int, default=4000)
-    ap.add_argument("--pinn-wbc", type=float, default=100.0)
-    ap.add_argument("--pinn-lr", type=float, default=1e-3)
-    ap.add_argument("--pinn-ncol", type=int, default=200)
     # io
     ap.add_argument("--supervised-out", type=str, default="data/supervised")
-    ap.add_argument("--out", type=str, default="data/outputs")
-    args = ap.parse_args()
+    ap.add_argument("--out", type=str, default="data/outputs/sweep")
+    return ap
 
-    outdir = Path(args.out); outdir.mkdir(parents=True, exist_ok=True)
+
+def _train_pinn(case, args, seed, data=None):
+    cfg = PINNConfig(P_range=tuple(args.P_range), n_P=args.n_P, epochs=args.pinn_epochs,
+                     w_bc=args.pinn_wbc, lr=args.pinn_lr, n_collocations=args.pinn_ncol,
+                     seed=seed, w_data=args.w_data if data is not None else 0.0)
+    trainer = PINNTrainer(cfg, case, CLAMP, BCSpec(kind="neumann", P=args.P_range[1]), data=data)
+    for _ in range(cfg.epochs):
+        trainer.step()
+    return lambda x, P: trainer.u(x, P)
+
+
+def _train_bb(npz, args, seed, outdir):
+    cfg = BBConfig(lr=args.bb_lr, epochs=args.bb_epochs, batch=args.bb_batch, width=args.bb_width,
+                   depth=args.bb_depth, seed=seed, p_eval=args.P_eval[0], snap_every=args.bb_epochs)
+    model = train_bb(npz, cfg, outdir / "bb.pt", outdir / "bb_trainlog.npz")
+    return lambda x, P: model(torch.cat([x, P], dim=1))
+
+
+def run_sweep(args: argparse.Namespace) -> Path:
+    case = get_case(args.case)
+    out = Path(args.out); out.mkdir(parents=True, exist_ok=True)
+    x = torch.linspace(0.0, case.L, 401).reshape(-1, 1)
+    fem_cfg = FEMConfig(L=case.L, N=400, E_fn=case.E, A_fn=case.A, body_force_fn=case.f,
+                        interfaces=case.interfaces)
+    refs = {P: solve_1d_bar(fem_cfg, CLAMP, BCSpec(kind="neumann", P=P)) for P in args.P_eval}
+
     rows = []
+    def record(model, predict, seed, M="", sigma=""):
+        for P, (xf, uf) in refs.items():
+            with torch.no_grad():
+                u = predict(x, torch.full_like(x, P)).numpy().ravel()
+            rows.append(dict(model=model, M=M, sigma=sigma, seed=seed, P=P,
+                             rel_L2=relative_l2(x.numpy().ravel(), u, xf, uf)))
 
-    # ----- Data-efficiency sweep (vary M, fix sigma at median) -----
-    sigma_mid = args.sigma_list[len(args.sigma_list)//2]
-    for M in args.M_list:
+    for seed in args.seeds:
+        record("pinn", _train_pinn(case, args, seed), seed)
+
+    pairs = sorted({(M, args.sigma_ref) for M in args.M_list} |
+                   {(args.M_ref, s) for s in args.sigma_list})
+    for M, sigma in pairs:
         for seed in args.seeds:
-            npz = gen_dataset("tip_load", n_configs=args.n_configs, n_points=M,
-                              P_low=0.2, P_high=1.0, sigma=sigma_mid,
-                              seed=seed, outdir=args.supervised_out)
-            l2_bb = train_eval_bb(npz, args.P, seed,
-                                  args.bb_epochs, args.bb_batch, args.bb_lr,
-                                  args.bb_width, args.bb_depth,
-                                  outdir / f"bb_M{M}_s{sigma_mid:.3f}")
-            l2_pinn = train_eval_pinn(args.P, seed,
-                                      args.pinn_epochs, args.pinn_wbc, args.pinn_lr, args.pinn_ncol,
-                                      outdir / f"pinn_M{M}_s{sigma_mid:.3f}")
-            rows.append(["data_eff", args.P, M, sigma_mid, seed, "BB",   l2_bb])
-            rows.append(["data_eff", args.P, M, sigma_mid, seed, "PINN", l2_pinn])
+            npz = gen_dataset(args.case, args.n_configs, M, args.P_low, args.P_high, sigma, seed,
+                              args.supervised_out)
+            d = np.load(npz)
+            record("hybrid", _train_pinn(case, args, seed, data=(d["X"], d["Y"])), seed, M, sigma)
+            record("bb", _train_bb(npz, args, seed, out / f"runs/M{M}_s{sigma}_seed{seed}"),
+                   seed, M, sigma)
+            print(f"[sweep] M={M} sigma={sigma} seed={seed} done")
 
-    # ----- Noise sweep (vary sigma, fix M at median) -----
-    M_mid = args.M_list[len(args.M_list)//2]
-    for sigma in args.sigma_list:
-        for seed in args.seeds:
-            npz = gen_dataset("tip_load", n_configs=args.n_configs, n_points=M_mid,
-                              P_low=0.2, P_high=1.0, sigma=sigma,
-                              seed=seed, outdir=args.supervised_out)
-            l2_bb = train_eval_bb(npz, args.P, seed,
-                                  args.bb_epochs, args.bb_batch, args.bb_lr,
-                                  args.bb_width, args.bb_depth,
-                                  outdir / f"bb_M{M_mid}_s{sigma:.3f}")
-            l2_pinn = train_eval_pinn(args.P, seed,
-                                      args.pinn_epochs, args.pinn_wbc, args.pinn_lr, args.pinn_ncol,
-                                      outdir / f"pinn_M{M_mid}_s{sigma:.3f}")
-            rows.append(["noise", args.P, M_mid, sigma, seed, "BB",   l2_bb])
-            rows.append(["noise", args.P, M_mid, sigma, seed, "PINN", l2_pinn])
+    csv_path = out / "metrics.csv"
+    with open(csv_path, "w", newline="") as fh:
+        writer = csv.DictWriter(fh, fieldnames=["model", "M", "sigma", "seed", "P", "rel_L2"])
+        writer.writeheader()
+        writer.writerows(rows)
+    csv_path.with_suffix(".json").write_text(json.dumps(vars(args), indent=2))
+    print(f"[sweep] wrote {csv_path}")
+    return csv_path
 
-    # Save CSV (tidy)
-    csv = outdir / "metrics.csv"
-    header = "exp,P,M,sigma,seed,model,rel_L2"
-    np.savetxt(csv, np.array(rows, dtype=object), fmt="%s", delimiter=",", header=header, comments="")
-    print(f"[sweep] wrote {csv}")
+
+def main():
+    run_sweep(build_parser().parse_args())
+
 
 if __name__ == "__main__":
     main()

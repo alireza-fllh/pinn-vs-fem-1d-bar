@@ -1,8 +1,9 @@
 """
-Advanced metric visualization for parameter sweep results.
+Plot the data-efficiency / noise sweep written by src.experiments.sweep_metrics.
 
-Processes and visualizes comparative performance metrics from systematic studies,
-including data efficiency analysis, noise robustness, and reliability assessment.
+One figure, sweep.png: rows = error vs M (at sigma_ref) and error vs sigma (at M_ref),
+columns = evaluation tip loads P. Data-driven models (bb, hybrid) are drawn as mean +- std
+over seeds; the physics-only PINN does not use data, so it is a horizontal band.
 
 Author: Alireza Fallahnejad
 """
@@ -10,97 +11,81 @@ Author: Alireza Fallahnejad
 from __future__ import annotations
 
 import argparse
+import csv
+import json
 from collections import defaultdict
 from pathlib import Path
 
-import matplotlib.pyplot as plt
-
-plt.style.use("assets/figstyle.mplstyle")
-
+import matplotlib
 import numpy as np
 
+matplotlib.use("Agg")  # headless-safe
+import matplotlib.pyplot as plt
 
-def load_csv(path:str):
-    """Load CSV data with proper handling of mixed data types."""
-    arr = np.genfromtxt(path, delimiter=",", names=True, dtype=None, encoding=None)
-    return arr
+STYLE = Path(__file__).resolve().parents[2] / "assets" / "figstyle.mplstyle"
+if STYLE.exists():
+    plt.style.use(STYLE)
 
-def lineplot(ax, xs, ys, label):
-    """Create line plot with markers, properly sorted by x-values."""
-    xs = np.array(xs, dtype=float); ys = np.array(ys, dtype=float)
-    idx = np.argsort(xs); xs, ys = xs[idx], ys[idx]
-    ax.plot(xs, ys, marker="o", label=label)
+LABELS = {"bb": "BB (data)", "hybrid": "hybrid PINN (data + physics)", "pinn": "PINN (physics only)"}
+
+
+def _mean_std(values):
+    return float(np.mean(values)), float(np.std(values))
+
 
 def main():
-    """
-    Generate comprehensive metric visualization plots.
-
-    Creates three types of analysis plots:
-    1. Data efficiency: Error vs dataset size
-    2. Noise robustness: Error vs label noise level
-    3. Reliability: Mean±std performance comparison
-    """
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--csv", default="data/outputs/metrics.csv")
-    ap.add_argument("--out", default="data/outputs")
+    ap = argparse.ArgumentParser(description="Plot sweep metrics.")
+    ap.add_argument("--csv", default="data/outputs/sweep/metrics.csv")
+    ap.add_argument("--out", default=None, help="output directory (default: next to the CSV)")
     args = ap.parse_args()
-    out = Path(args.out); out.mkdir(parents=True, exist_ok=True)
-    data = load_csv(args.csv)
 
-    # Split
-    data_eff = data[data["exp"]=="data_eff"]
-    noise    = data[data["exp"]=="noise"]
+    csv_path = Path(args.csv)
+    with open(csv_path) as fh:
+        rows = list(csv.DictReader(fh))
+    cfg = json.loads(csv_path.with_suffix(".json").read_text())
+    out = Path(args.out) if args.out else csv_path.parent
+    out.mkdir(parents=True, exist_ok=True)
 
-    # ----- Error vs M (fix sigma = median) -----
-    fig, ax = plt.subplots()
-    for model in ["BB","PINN"]:
-        d = data_eff[data_eff["model"]==model]
-        # mean over seeds for each M
-        byM = defaultdict(list)
-        for row in d:
-            byM[row["M"]].append(float(row["rel_L2"]))
-        Ms, means = [], []
-        for M, vals in byM.items():
-            Ms.append(float(M)); means.append(np.mean(vals))
-        lineplot(ax, Ms, means, model)
-    ax.set_xlabel("samples per config (M)"); ax.set_ylabel("relative L2 error"); ax.set_yscale("log")
-    ax.set_title("Data efficiency"); ax.legend(); fig.tight_layout()
-    fig.savefig(out / "err_vs_M.png", dpi=200)
+    Ps = sorted({float(r["P"]) for r in rows})
+    sweeps = [("M", "sigma", cfg["sigma_ref"], f"samples per load case M  (sigma = {cfg['sigma_ref']})"),
+              ("sigma", "M", cfg["M_ref"], f"label noise sigma  (M = {cfg['M_ref']})")]
+    fig, axs = plt.subplots(2, len(Ps), figsize=(3.4 * len(Ps), 6.2), sharey=True, squeeze=False,
+                            constrained_layout=True)
 
-    # ----- Error vs sigma (fix M = median) -----
-    fig, ax = plt.subplots()
-    for model in ["BB","PINN"]:
-        d = noise[noise["model"]==model]
-        byS = defaultdict(list)
-        for row in d:
-            byS[row["sigma"]].append(float(row["rel_L2"]))
-        Ss, means = [], []
-        for s, vals in byS.items():
-            Ss.append(float(s)); means.append(np.mean(vals))
-        lineplot(ax, Ss, means, model)
-    ax.set_xlabel("label noise σ"); ax.set_ylabel("relative L2 error"); ax.set_yscale("log")
-    ax.set_title("Noise robustness"); ax.legend(); fig.tight_layout()
-    fig.savefig(out / "err_vs_sigma.png", dpi=200)
+    for j, P in enumerate(Ps):
+        at_P = [r for r in rows if float(r["P"]) == P]
+        pinn_mean, pinn_std = _mean_std([float(r["rel_L2"]) for r in at_P if r["model"] == "pinn"])
+        beyond = not cfg["P_low"] <= P <= cfg["P_high"]
+        for i, (var, fixed, ref, xlabel) in enumerate(sweeps):
+            ax = axs[i, j]
+            for model in ("bb", "hybrid"):
+                groups = defaultdict(list)
+                for r in at_P:
+                    if r["model"] == model and float(r[fixed]) == float(ref):
+                        groups[float(r[var])].append(float(r["rel_L2"]))
+                xs = sorted(groups)
+                stats = np.array([_mean_std(groups[v]) for v in xs])
+                line, = ax.plot(xs, stats[:, 0], marker="o", label=LABELS[model])
+                ax.fill_between(xs, stats[:, 0] - stats[:, 1], stats[:, 0] + stats[:, 1],
+                                color=line.get_color(), alpha=0.2)
+            ax.axhline(pinn_mean, color="k", ls="--", lw=1.5, label=LABELS["pinn"])
+            ax.axhspan(pinn_mean - pinn_std, pinn_mean + pinn_std, color="k", alpha=0.1)
+            ax.set_yscale("log")
+            if var == "M":
+                ax.set_xscale("log")
+                ax.set_xticks(xs, [f"{v:g}" for v in xs], minor=False)
+                ax.minorticks_off()
+            if i == 0:
+                ax.set_title(f"P = {P:g}" + ("  (beyond data)" if beyond else ""))
+            if j == 0:
+                ax.set_ylabel("relative L2 error")
+            ax.set_xlabel(xlabel if j == len(Ps) // 2 else "")
+    axs[0, 0].legend(loc="best", fontsize=9)
+    fig.suptitle(f"Data in P = [{cfg['P_low']:g}, {cfg['P_high']:g}], physics in "
+                 f"P = [{cfg['P_range'][0]:g}, {cfg['P_range'][1]:g}]  ({len(cfg['seeds'])} seeds)")
+    fig.savefig(out / "sweep.png")
+    print(f"[plot] wrote {out / 'sweep.png'}")
 
-    # ----- Reliability bar (mean±std across seeds) -----
-    # pick one operating point: M=median(Ms in data_eff), sigma=median(sigmas in noise)
-    Mstar = np.median([float(m) for m in np.unique(data_eff["M"])])
-    sstar = np.median([float(s) for s in np.unique(noise["sigma"])])
-    # collect runs at those settings
-    mask = (data["M"].astype(float)==Mstar) & (data["sigma"].astype(float)==sstar)
-    d = data[mask]
-    labels, means, stds = [], [], []
-    for model in ["BB","PINN"]:
-        vals = [float(r["rel_L2"]) for r in d if r["model"]==model]
-        labels.append(model); means.append(np.mean(vals)); stds.append(np.std(vals))
-    fig, ax = plt.subplots()
-    x = np.arange(len(labels))
-    ax.bar(x, means, yerr=stds, capsize=6)
-    ax.set_xticks(x); ax.set_xticklabels(labels)
-    ax.set_ylabel("relative L2 error"); ax.set_title(f"Reliability @ M={int(Mstar)}, σ={sstar:.3f}")
-    fig.tight_layout(); fig.savefig(out / "reliability_bar.png", dpi=200)
-
-    print(f"[plot] wrote {out}/err_vs_M.png, err_vs_sigma.png, reliability_bar.png")
 
 if __name__ == "__main__":
     main()

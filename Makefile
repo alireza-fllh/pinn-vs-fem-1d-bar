@@ -11,7 +11,7 @@ help:
 	@echo "  make inrange                            # tip load, P=0.60 (uses examples/tip_load_inrange.yaml)"
 	@echo "  make extrap                             # tip load, P=1.20 (uses examples/tip_load_extrapolate.yaml)"
 	@echo "  make hero OUT=<run_dir> CASE=<case>     # build 2x2 hero figure for a run dir"
-	@echo "  make sweep                              # run metrics sweep (writes data/outputs/metrics.csv)"
+	@echo "  make sweep                              # sweep + plot (data/outputs/sweep/)"
 	@echo "  make test                               # fast tests (what CI runs)"
 	@echo "  make test-all                           # also slow training tests"
 	@echo "  make setup | format | clean             # dev utilities"
@@ -43,12 +43,10 @@ hero:
 	  --in-bb   $(OUT)/bb_trainlog.npz \
 	  --out     $(OUT)/hero
 
-# --------- Experiment sweeps (matches README) ----------
+# --------- Data-efficiency / noise sweep (~20 min on CPU) ----------
 sweep:
-	$(PY) -m src.experiments.sweep_metrics \
-	  --P 0.60 --M-list 5 10 20 40 80 --sigma-list 0.0 0.01 0.03 0.05 0.10 \
-	  --seeds 0 1 2 --bb-epochs 3000 --pinn-epochs 3000 \
-	  --out data/outputs
+	$(PY) -m src.experiments.sweep_metrics --out data/outputs/sweep
+	$(PY) -m src.visualization.plot_metrics --csv data/outputs/sweep/metrics.csv
 
 # --------- Dev utilities ----------
 format:
