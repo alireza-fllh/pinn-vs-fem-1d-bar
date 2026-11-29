@@ -86,3 +86,12 @@ def test_sweep_panel_only_for_a_matching_case(tmp_path, make_run):
     other_case = make_hero([run], "tip_load", metrics_csv=_metrics(tmp_path, "body_force"))
     assert any("sweep" in t for t in _titles(with_sweep))
     assert not any("sweep" in t for t in _titles(other_case))
+
+
+def test_named_models_ignore_stale_logs_and_must_exist(make_run):
+    d = make_run("a", np.nan, models=("pinn",), case="hetero")
+    np.savez(d / "bb_trainlog.npz", x=np.zeros(3))           # old format, from another config
+    fig = make_hero([d], "hetero", models=["pinn"])
+    assert "BB" not in " ".join(_legend_texts(fig))
+    with pytest.raises(FileNotFoundError, match="hybrid"):
+        make_hero([d], "hetero", models=["pinn", "hybrid"])

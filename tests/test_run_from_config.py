@@ -148,6 +148,18 @@ def test_hero_reads_the_run_directory(monkeypatch, capsys, tmp_path):
     assert f"--run {tmp_path}" in hero and "--case hetero" in hero
 
 
+@pytest.mark.parametrize("cfg_path, models", [
+    ("examples/hetero_robin.yaml", "pinn"),
+    ("examples/tip_load_inrange.yaml", "pinn hybrid bb"),
+])
+def test_hero_plots_only_the_models_the_config_trains(cfg_path, models, monkeypatch, capsys, tmp_path):
+    """A log left in outdir by an earlier config (e.g. an old bb_trainlog.npz) must not be plotted."""
+    cfg = yaml.safe_load(Path(cfg_path).read_text())
+    cfg["outdir"] = str(tmp_path)
+    hero = _line(_dry_run(_write(tmp_path, cfg), monkeypatch, capsys), "hero_figure")
+    assert hero.endswith(f"--models {models}") or f"--models {models} " in hero
+
+
 SURROGATE_EXAMPLES = [p for p in EXAMPLES if "dataset" in yaml.safe_load(p.read_text())]
 
 

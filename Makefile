@@ -64,7 +64,7 @@ reproduce:
 	$(PY) -m src.visualization.plot_metrics --csv $(OUT)/sweep/metrics.csv --out banners
 	$(PY) -m src.visualization.hero_figure --case tip_load \
 	  --run $(OUT)/examples/tip_inrange $(OUT)/examples/tip_extrap \
-	  --metrics-csv $(OUT)/sweep/metrics.csv --out banners/hero_full
+	  --models pinn hybrid bb --metrics-csv $(OUT)/sweep/metrics.csv --out banners/hero_full
 	$(PY) -m src.visualization.animate_joint --case tip_load --run $(OUT)/examples/tip_extrap \
 	  --stride 5 --out banners/anim_joint_extrap
 	{ echo "commit   $$(git describe --always --dirty)"; echo "date     $$(date -u +%F)"; \

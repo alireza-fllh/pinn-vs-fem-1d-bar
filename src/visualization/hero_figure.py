@@ -70,15 +70,18 @@ def panel_title(P, data_range) -> str:
     return f"{title}, {where} data range [{lo:g}, {hi:g}]"
 
 
-def load_run(run_dir, case):
-    """FEM reference and the training logs of every model found in `run_dir`."""
+def load_run(run_dir, case, models=None):
+    """FEM reference and training logs in `run_dir`: of `models` (each must exist), or of every
+    model found. Naming them keeps stale logs left by another config out of the figure."""
     run = Path(run_dir)
     fem = np.loadtxt(run / f"fem_{case}.csv", delimiter=",", skiprows=1)
     logs = {}
-    for m in ORDER:
+    for m in (m for m in ORDER if models is None or m in models):
         path = run / ("bb_trainlog.npz" if m == "bb" else f"{m}_{case}_trainlog.npz")
         if path.exists():
             logs[m] = dict(np.load(path))
+        elif models is not None:
+            raise FileNotFoundError(f"no {m} training log in {run}: {path.name}")
     if not logs:
         raise FileNotFoundError(f"no model training logs in {run}")
     Ps = {float(log["P"]) for log in logs.values() if np.isfinite(log["P"])}
@@ -158,9 +161,9 @@ def _plot_sweep(ax, rows, cfg):
     ax.legend(fontsize=9)
 
 
-def make_hero(runs, case, metrics_csv=None, title=None, out=None):
+def make_hero(runs, case, metrics_csv=None, title=None, out=None, models=None):
     """Build the figure for run directories `runs` (first one drives the training panel)."""
-    loaded = [load_run(r, case) for r in runs]
+    loaded = [load_run(r, case, models) for r in runs]
     sweep = _load_sweep(metrics_csv, case) if metrics_csv else None
     n = len(loaded) + 1 + (sweep is not None)
     fig, axs = plt.subplots(math.ceil(n / 2), 2, figsize=(12.4, 4.4 * math.ceil(n / 2)),
@@ -198,11 +201,13 @@ def main():
     ap.add_argument("--run", nargs="+", required=True, help="run directories (one prediction panel each)")
     ap.add_argument("--case", required=True)
     ap.add_argument("--metrics-csv", default=None, help="sweep metrics.csv (panel only if same case)")
+    ap.add_argument("--models", nargs="+", choices=ORDER, default=None,
+                    help="models to plot, each must have a log (default: every log found)")
     ap.add_argument("--title", default=None)
     ap.add_argument("--out", default=None, help="output path without suffix (default: <first run>/hero)")
     args = ap.parse_args()
     fig = make_hero(args.run, args.case, args.metrics_csv, args.title,
-                    args.out or Path(args.run[0]) / "hero")
+                    args.out or Path(args.run[0]) / "hero", args.models)
     plt.close(fig)
 
 

@@ -184,7 +184,8 @@ def main():
     hero_cmd = None
     if hero.get("enabled", True):
         hero_cmd = py + ["src.visualization.hero_figure", "--run", str(outdir),
-                         "--case", str(fem["case"]), "--out", str(outdir / "hero")]
+                         "--case", str(fem["case"]), "--out", str(outdir / "hero"),
+                         "--models", "pinn", *(["hybrid"] if hybrid else []), *(["bb"] if bb else [])]
         if hero.get("metrics_csv"):                     # only an explicitly chosen sweep
             hero_cmd += ["--metrics-csv", str(hero["metrics_csv"])]
 
