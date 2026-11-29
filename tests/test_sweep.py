@@ -64,3 +64,33 @@ def test_metrics_plot_is_written(tiny_sweep, monkeypatch, tmp_path):
     monkeypatch.setattr(sys, "argv", ["plot_metrics", "--csv", str(csv_path), "--out", str(tmp_path)])
     plot_metrics.main()
     assert (tmp_path / "sweep.png").stat().st_size > 0
+
+
+def _skewed_metrics(tmp_path):
+    """Three seeds with errors 1e-3, 1e-3, 1e-1 everywhere: mean - std < 0."""
+    path = tmp_path / "metrics.csv"
+    errors = (1e-3, 1e-3, 1e-1)
+    with open(path, "w", newline="") as fh:
+        w = csv.DictWriter(fh, fieldnames=["model", "M", "sigma", "seed", "P", "rel_L2"])
+        w.writeheader()
+        for P in (0.6, 1.2):
+            for seed, err in enumerate(errors):
+                w.writerow(dict(model="pinn", M="", sigma="", seed=seed, P=P, rel_L2=err))
+                for model in ("bb", "hybrid"):
+                    for M, sigma in ((5, 0.02), (40, 0.02), (40, 0.0)):
+                        w.writerow(dict(model=model, M=M, sigma=sigma, seed=seed, P=P, rel_L2=err))
+    path.with_suffix(".json").write_text(json.dumps(dict(
+        M_ref=40, sigma_ref=0.02, P_low=0.2, P_high=1.0, P_range=[0.2, 1.4], seeds=[0, 1, 2])))
+    return path
+
+
+def test_sweep_plot_bands_are_seed_ranges_and_labels_stay_clear(tmp_path):
+    fig = plot_metrics.plot_sweep(_skewed_metrics(tmp_path), tmp_path)
+    assert (tmp_path / "sweep.png").stat().st_size > 0
+    lows = [path.vertices[:, 1].min() for ax in fig.axes for c in ax.collections   # model bands
+            for path in c.get_paths()]
+    lows += [patch.get_bbox().y0 for ax in fig.axes for patch in ax.patches]       # PINN band
+    assert min(lows) == pytest.approx(1e-3)                        # seed minimum, never mean - std
+    assert fig.legends and not any(ax.get_legend() for ax in fig.axes)   # legend outside the data
+    assert all(ax.get_xlabel() for ax in fig.axes)                 # every panel says what x is
+    assert "median" in fig.get_suptitle()

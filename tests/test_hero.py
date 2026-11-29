@@ -66,17 +66,18 @@ def test_runs_without_surrogates_are_supported(make_run):
     assert "error during training" in _titles(fig) and "prediction" in _titles(fig)
 
 
-def _metrics(tmp_path, case):
+def _metrics(tmp_path, case, errors=(0.01, 0.01)):
+    """Sweep at M_ref/sigma_ref with one error per seed (PINN errors[k], BB and hybrid 2 errors[k])."""
     path = tmp_path / f"metrics_{case}.csv"
     with open(path, "w", newline="") as fh:
         w = csv.DictWriter(fh, fieldnames=["model", "M", "sigma", "seed", "P", "rel_L2"])
         w.writeheader()
-        for seed in (0, 1):
-            w.writerow(dict(model="pinn", M="", sigma="", seed=seed, P=0.6, rel_L2=0.01))
+        for seed, err in enumerate(errors):
+            w.writerow(dict(model="pinn", M="", sigma="", seed=seed, P=0.6, rel_L2=err))
             for model in ("bb", "hybrid"):
-                w.writerow(dict(model=model, M=40, sigma=0.02, seed=seed, P=0.6, rel_L2=0.02))
+                w.writerow(dict(model=model, M=40, sigma=0.02, seed=seed, P=0.6, rel_L2=2 * err))
     path.with_suffix(".json").write_text(json.dumps(dict(
-        case=case, M_ref=40, sigma_ref=0.02, P_low=0.2, P_high=1.0, seeds=[0, 1])))
+        case=case, M_ref=40, sigma_ref=0.02, P_low=0.2, P_high=1.0, seeds=list(range(len(errors))))))
     return path
 
 
@@ -95,3 +96,14 @@ def test_named_models_ignore_stale_logs_and_must_exist(make_run):
     assert "BB" not in " ".join(_legend_texts(fig))
     with pytest.raises(FileNotFoundError, match="hybrid"):
         make_hero([d], "hetero", models=["pinn", "hybrid"])
+
+
+def test_sweep_bars_span_the_seeds_without_going_below_zero(tmp_path, make_run):
+    """mean - std < 0 for skewed seeds; on a log axis that drew bars down to 'zero error'."""
+    errors = (1e-3, 1e-3, 1e-1)
+    fig = make_hero([make_run("a", 0.6)], "tip_load", metrics_csv=_metrics(tmp_path, "tip_load", errors))
+    ax = next(ax for ax in fig.axes if "sweep" in ax.get_title())
+    ends = [y for c in ax.containers if hasattr(c, "lines") for seg in c.lines[2][0].get_segments()
+            for _, y in seg]
+    assert min(ends) == pytest.approx(1e-3) and max(ends) == pytest.approx(2e-1)    # min .. max
+    assert "median" in ax.get_title()

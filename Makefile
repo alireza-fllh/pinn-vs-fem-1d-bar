@@ -57,8 +57,14 @@ sweep:
 	$(PY) -m src.visualization.plot_metrics --csv $(OUT)/sweep/metrics.csv
 
 # --------- All examples, the sweep, and the README figures in banners/ ----------
-# Commit the banners from a clean tree: environment.txt records the commit (+ "-dirty").
+# Run from a clean tree: environment.txt records the commit (+ "-dirty"), taken before anything
+# is written (the run itself overwrites the tracked banners).
 reproduce:
+	commit=$$(git describe --always --dirty); \
+	{ echo "commit   $$commit"; echo "date     $$(date -u +%F)"; echo "platform $$(uname -sm)"; \
+	  $(PY) --version; \
+	  $(PY) -m pip list --format=freeze 2>/dev/null | grep -iE '^(numpy|torch|matplotlib|pyyaml)=='; \
+	} > banners/environment.txt
 	for cfg in $(EXAMPLES); do $(MAKE) example CFG=$$cfg || exit 1; done
 	$(MAKE) sweep
 	$(PY) -m src.visualization.plot_metrics --csv $(OUT)/sweep/metrics.csv --out banners
@@ -67,10 +73,6 @@ reproduce:
 	  --models pinn hybrid bb --metrics-csv $(OUT)/sweep/metrics.csv --out banners/hero_full
 	$(PY) -m src.visualization.animate_joint --case tip_load --run $(OUT)/examples/tip_extrap \
 	  --stride 5 --out banners/anim_joint_extrap
-	{ echo "commit   $$(git describe --always --dirty)"; echo "date     $$(date -u +%F)"; \
-	  echo "platform $$(uname -sm)"; $(PY) --version; \
-	  $(PY) -m pip list --format=freeze 2>/dev/null | grep -iE '^(numpy|torch|matplotlib|pyyaml)=='; \
-	} > banners/environment.txt
 
 # --------- Dev utilities ----------
 format:

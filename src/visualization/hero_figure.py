@@ -6,7 +6,7 @@ Panels:
   lies inside or beyond the data range the surrogates were trained on;
 - the relative error of each model's snapshots against FEM during training (comparable
   across models, unlike raw losses); each legend shows the loss the model minimised;
-- optionally, a sweep summary (mean +- std over seeds at the sweep's reference M and sigma),
+- optionally, a sweep summary (median and min-max over seeds at the sweep's reference M and sigma),
   shown only when the sweep was run for the same case.
 
 A run directory holds fem_<case>.csv and any of pinn_<case>_trainlog.npz,
@@ -30,6 +30,7 @@ matplotlib.use("Agg")  # headless-safe
 import matplotlib.pyplot as plt
 
 from src.core import relative_l2
+from src.visualization.plot_metrics import seed_spread
 from src.visualization.style import MODELS, use_style
 
 use_style()
@@ -150,14 +151,15 @@ def _plot_sweep(ax, rows, cfg):
         vals = [[float(r["rel_L2"]) for r in rows if r["model"] == m and float(r["P"]) == P] for P in Ps]
         if not any(vals):
             continue
-        means = [np.mean(v) if v else np.nan for v in vals]
-        stds = [np.std(v) if v else 0.0 for v in vals]
-        ax.bar(idx + (k - 1) * width, means, width, yerr=stds, capsize=3, color=MODELS[m]["color"],
+        med, lo, hi = np.array([seed_spread(v) if v else (np.nan,) * 3 for v in vals]).T
+        yerr = [list(med - lo), list(hi - med)]        # lists: a 2xN array warns in mpl 3.10 when N = 1
+        ax.bar(idx + (k - 1) * width, med, width, yerr=yerr, capsize=3, color=MODELS[m]["color"],
                edgecolor="white", linewidth=1.0, label=short(m))
     ax.set_xticks(idx, [f"{P:g}" for P in Ps])
     ax.set_yscale("log")
     ax.set(xlabel="tip load P  (grey: beyond data range)", ylabel="relative L2 error",
-           title=f"sweep: M = {cfg['M_ref']}, sigma = {cfg['sigma_ref']:g}, {len(cfg['seeds'])} seeds")
+           title=f"sweep (M = {cfg['M_ref']}, sigma = {cfg['sigma_ref']:g}): median, min-max of "
+                 f"{len(cfg['seeds'])} seeds")
     ax.legend(fontsize=9)
 
 
