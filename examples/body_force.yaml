@@ -5,7 +5,7 @@ fem:
   left_type: dirichlet
   right_type: neumann
   u0: 0.0
-  PL: 0.00   # free tip
+  PL: 0.60   # body force + tip load inside the dataset range
 
 pinn:
   epochs: 1500

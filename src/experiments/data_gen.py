@@ -10,79 +10,60 @@ Author: Alireza Fallahnejad
 from __future__ import annotations
 
 import argparse
+import json
 from pathlib import Path
 
 import numpy as np
 
-from src.core import BCSpec, FEMConfig, solve_1d_bar
+from src.core import CASES, BCSpec, FEMConfig, get_case, solve_1d_bar
 
 
-def gen_dataset(n_configs: int, n_points: int, P_low: float, P_high: float,
-                sigma: float, seed: int, outdir: str):
+def gen_dataset(case: str, n_configs: int, n_points: int, P_low: float, P_high: float,
+                sigma: float, seed: int, outdir) -> str:
     """
-    Generate supervised learning dataset from FEM solutions.
+    Generate a supervised dataset from FEM solutions of `case` under varying tip load.
 
-    Creates a dataset by sampling FEM solutions across a parameter range,
-    suitable for training black-box neural networks.
-
-    Args:
-        n_configs: Number of distinct parameter configurations
-        n_points: Number of spatial points sampled per configuration
-        P_low: Lower bound for traction parameter P
-        P_high: Upper bound for traction parameter P
-        sigma: Standard deviation of Gaussian noise added to labels
-        seed: Random seed for reproducibility
-        outdir: Output directory for dataset files
+    Each configuration draws a tip load P ~ U(P_low, P_high) (u(0) = 0, N(L) = P), solves
+    the case on a fine mesh and samples n_points nodes without replacement. Gaussian label
+    noise is drawn last, so datasets that differ only in sigma share the same inputs.
 
     Returns:
-        Path to saved dataset file
-
-    Dataset format:
-        - X: Input features [x_coordinate, P_parameter] shape (N, 2)
-        - Y: Target displacements with optional noise, shape (N, 1)
-        - Ps: Parameter values used, shape (n_configs,)
-        - meta: Dictionary with generation parameters
+        Path of the saved npz with X = [x, P] (n, 2), Y = u (n, 1), Ps (n_configs,)
+        and meta (JSON string with the generation parameters).
     """
+    c = get_case(case)
     rng = np.random.default_rng(seed)
     out = Path(outdir); out.mkdir(parents=True, exist_ok=True)
+    cfg = FEMConfig(L=c.L, N=200, E_fn=c.E, A_fn=c.A, body_force_fn=c.f, interfaces=c.interfaces)
 
     X_list, Y_list, Ps = [], [], []
-    for i in range(n_configs):
+    for _ in range(n_configs):
         P = float(rng.uniform(P_low, P_high))
-        # FEM (fine mesh for ground truth)
-        cfg = FEMConfig(N=200)  # dense reference
-        bcL = BCSpec(kind="dirichlet", u=0.0)
-        bcR = BCSpec(kind="neumann", P=P)
-        x_full, u_full = solve_1d_bar(cfg, bc_left=bcL, bc_right=bcR)
+        x, u = solve_1d_bar(cfg, BCSpec(kind="dirichlet", u=0.0), BCSpec(kind="neumann", P=P))
+        idx = rng.choice(len(x), size=n_points, replace=False)
+        X_list.append(np.c_[x[idx], np.full(n_points, P)])
+        Y_list.append(u[idx, None])
+        Ps.append(P)
 
-        # sample n_points from the reference
-        idx = rng.choice(len(x_full), size=n_points, replace=False)
-        xs = x_full[idx][:, None]
-        us = u_full[idx][:, None]
+    X = np.vstack(X_list).astype(np.float32)
+    Y = np.vstack(Y_list)
+    if sigma > 0.0:
+        Y = Y + rng.normal(0.0, sigma, size=Y.shape)
 
-        # add Gaussian label noise (on displacement)
-        if sigma > 0.0:
-            us = us + rng.normal(0.0, sigma, size=us.shape)
-
-        # inputs for the black box (BB) model: [x, P]
-        X = np.hstack([xs, np.full_like(xs, P)])
-        X_list.append(X); Y_list.append(us); Ps.append(P)
-
-    X_all = np.vstack(X_list).astype(np.float32)  # (n_configs*n_points, 2)
-    Y_all = np.vstack(Y_list).astype(np.float32)  # (n_configs*n_points, 1)
-    Ps = np.array(Ps, dtype=np.float32)
-
-    tag = f"P_{P_low:.2f}_{P_high:.2f}_N{n_configs}_M{n_points}_sigma{sigma:.3f}_seed{seed}"
+    meta = dict(case=case, P_low=P_low, P_high=P_high, n_configs=n_configs,
+                n_points=n_points, sigma=sigma, seed=seed)
+    tag = f"{case}_P_{P_low:.2f}_{P_high:.2f}_N{n_configs}_M{n_points}_sigma{sigma:.3f}_seed{seed}"
     npz_path = out / f"dataset_{tag}.npz"
-    np.savez(npz_path, X=X_all, Y=Y_all, Ps=Ps,
-             meta=dict(P_low=P_low, P_high=P_high, n_configs=n_configs,
-                       n_points=n_points, sigma=sigma, seed=seed))
+    np.savez(npz_path, X=X, Y=Y.astype(np.float32), Ps=np.array(Ps, dtype=np.float32),
+             meta=json.dumps(meta))
     print(f"[data_gen] Saved {npz_path}")
     return str(npz_path)
+
 
 def main():
     """Command-line interface for dataset generation."""
     ap = argparse.ArgumentParser()
+    ap.add_argument("--case", choices=sorted(CASES), default="tip_load")
     ap.add_argument("--n-configs", type=int, default=40)
     ap.add_argument("--n-points", type=int, default=40)
     ap.add_argument("--P-low", type=float, default=0.2)
@@ -91,7 +72,7 @@ def main():
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--out", type=str, default="data/supervised")
     args = ap.parse_args()
-    gen_dataset(args.n_configs, args.n_points, args.P_low, args.P_high,
+    gen_dataset(args.case, args.n_configs, args.n_points, args.P_low, args.P_high,
                 args.sigma, args.seed, args.out)
 
 if __name__ == "__main__":

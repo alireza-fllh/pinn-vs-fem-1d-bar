@@ -49,7 +49,7 @@ def add_if(d: dict, key: str, flag: str, target: list):
     if key in d and d[key] is not None:
         target += [flag, str(d[key])]
 
-def build_dataset_path(ds_cfg: dict) -> str:
+def build_dataset_path(case: str, ds_cfg: dict) -> str:
     """
     Generate dataset file path based on configuration parameters.
 
@@ -57,6 +57,7 @@ def build_dataset_path(ds_cfg: dict) -> str:
     used by data_gen.py for consistent file organization.
 
     Args:
+        case: Benchmark case name
         ds_cfg: Dataset configuration dictionary with keys:
             P_low, P_high: Load parameter range
             n_configs: Number of parameter configurations
@@ -67,12 +68,12 @@ def build_dataset_path(ds_cfg: dict) -> str:
     Returns:
         Standardized dataset file path string
     """
-    # Matches the naming scheme used by your data_gen.py
+    # Must match the naming scheme of data_gen.gen_dataset
     P_low, P_high = ds_cfg["P_low"], ds_cfg["P_high"]
     n_cfg, M = ds_cfg["n_configs"], ds_cfg["M"]
     sigma = ds_cfg["sigma"]
     seed = ds_cfg.get("seed", 0)
-    return f"data/supervised/dataset_P_{P_low:.2f}_{P_high:.2f}_N{n_cfg}_M{M}_sigma{sigma:.3f}_seed{seed}.npz"
+    return f"data/supervised/dataset_{case}_P_{P_low:.2f}_{P_high:.2f}_N{n_cfg}_M{M}_sigma{sigma:.3f}_seed{seed}.npz"
 
 def main():
     """
@@ -187,11 +188,15 @@ def main():
     # ---- Dataset (for BB) ----
     ds = cfg.get("dataset", None)
     bb = cfg.get("bb", None)
+    if (ds or bb) and fem["right_type"] != "neumann":
+        sys.exit("[error] dataset/bb stages need a Neumann right end: the surrogates are "
+                 "parametrised by the tip load P = N(L)")
     dataset_cmd = None
     ds_path = None
     if ds:
-        ds_path = build_dataset_path(ds)
+        ds_path = build_dataset_path(fem["case"], ds)
         dataset_cmd = ["python", "-m", "src.experiments.data_gen",
+                       "--case", str(fem["case"]),
                        "--n-configs", str(ds["n_configs"]),
                        "--n-points", str(ds["M"]),
                        "--P-low", str(ds["P_low"]),

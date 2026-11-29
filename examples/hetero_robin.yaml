@@ -18,20 +18,6 @@ pinn:
   normalize_x: true
   normalize_u: true
 
-dataset:
-  n_configs: 40
-  M: 40
-  P_low: 0.2
-  P_high: 1.0
-  sigma: 0.03
-  seed: 1
-
-bb:
-  epochs: 2000
-  lr: 1.0e-3
-  width: 64
-  depth: 4
-  snap: 20
-
+# No tip load (Robin right end), so no dataset/BB stages.
 hero:
-  enabled: true
+  enabled: false   # TODO(step 4.2): hero figure without a BB panel

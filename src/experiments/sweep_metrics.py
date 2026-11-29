@@ -167,7 +167,7 @@ def main():
     sigma_mid = args.sigma_list[len(args.sigma_list)//2]
     for M in args.M_list:
         for seed in args.seeds:
-            npz = gen_dataset(n_configs=args.n_configs, n_points=M,
+            npz = gen_dataset("tip_load", n_configs=args.n_configs, n_points=M,
                               P_low=0.2, P_high=1.0, sigma=sigma_mid,
                               seed=seed, outdir=args.supervised_out)
             l2_bb = train_eval_bb(npz, args.P, seed,
@@ -184,7 +184,7 @@ def main():
     M_mid = args.M_list[len(args.M_list)//2]
     for sigma in args.sigma_list:
         for seed in args.seeds:
-            npz = gen_dataset(n_configs=args.n_configs, n_points=M_mid,
+            npz = gen_dataset("tip_load", n_configs=args.n_configs, n_points=M_mid,
                               P_low=0.2, P_high=1.0, sigma=sigma,
                               seed=seed, outdir=args.supervised_out)
             l2_bb = train_eval_bb(npz, args.P, seed,
