@@ -22,11 +22,9 @@ import numpy as np
 matplotlib.use("Agg")  # headless-safe
 import matplotlib.pyplot as plt
 
-STYLE = Path(__file__).resolve().parents[2] / "assets" / "figstyle.mplstyle"
-if STYLE.exists():
-    plt.style.use(STYLE)
+from src.visualization.style import MODELS, use_style
 
-LABELS = {"bb": "BB (data)", "hybrid": "hybrid PINN (data + physics)", "pinn": "PINN (physics only)"}
+use_style()
 
 
 def _mean_std(values):
@@ -65,11 +63,13 @@ def main():
                         groups[float(r[var])].append(float(r["rel_L2"]))
                 xs = sorted(groups)
                 stats = np.array([_mean_std(groups[v]) for v in xs])
-                line, = ax.plot(xs, stats[:, 0], marker="o", label=LABELS[model])
+                color = MODELS[model]["color"]
+                ax.plot(xs, stats[:, 0], marker="o", color=color, label=MODELS[model]["label"])
                 ax.fill_between(xs, stats[:, 0] - stats[:, 1], stats[:, 0] + stats[:, 1],
-                                color=line.get_color(), alpha=0.2)
-            ax.axhline(pinn_mean, color="k", ls="--", lw=1.5, label=LABELS["pinn"])
-            ax.axhspan(pinn_mean - pinn_std, pinn_mean + pinn_std, color="k", alpha=0.1)
+                                color=color, alpha=0.2)
+            pinn_c = MODELS["pinn"]["color"]
+            ax.axhline(pinn_mean, color=pinn_c, ls="--", lw=2.0, label=MODELS["pinn"]["label"])
+            ax.axhspan(pinn_mean - pinn_std, pinn_mean + pinn_std, color=pinn_c, alpha=0.12)
             ax.set_yscale("log")
             if var == "M":
                 ax.set_xscale("log")

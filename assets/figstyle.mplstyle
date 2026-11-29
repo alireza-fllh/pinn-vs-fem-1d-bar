@@ -7,6 +7,7 @@ font.family: serif
 font.serif: cmr10
 mathtext.fontset: cm
 mathtext.default: regular
+axes.formatter.use_mathtext: True   # cmr10 has no Unicode minus: render tick labels as mathtext
 
 axes.titlesize: 13
 axes.labelsize: 12

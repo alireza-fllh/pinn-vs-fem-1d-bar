@@ -20,14 +20,10 @@ from pathlib import Path
 import matplotlib.pyplot as plt
 from matplotlib.animation import FuncAnimation, PillowWriter
 
+from src.visualization.style import MODELS, use_style
 
-def _load_style():
-    # Use repo style if present
-    here = Path(__file__).resolve().parent
-    style = here / ".." / ".." / "assets" / "figstyle.mplstyle"
-    style = style.resolve()
-    if style.exists():
-        plt.style.use(str(style))
+FEM_C, PINN_C, BB_C = (MODELS[k]["color"] for k in ("fem", "pinn", "bb"))
+
 
 def _load_fem(csv_path: str):
     arr = np.loadtxt(csv_path, delimiter=",", skiprows=1)
@@ -107,7 +103,7 @@ def animate_joint(
     annotate: str | None = None,
     mp4: bool = True
 ):
-    _load_style()
+    use_style()
 
     # --- load all data
     xf, uf = _load_fem(fem_csv)
@@ -143,10 +139,10 @@ def animate_joint(
     fig.suptitle(title)
 
     # predictions panel
-    ax_pred.plot(xf, uf, c="gray", lw=2.8, alpha=0.85, label="FEM")
-    lp_pinn, = ax_pred.plot(x_plot, snaps_p_rs[0], color='blue', marker='o', markersize=2.6, markerfacecolor='white', markeredgecolor='blue',
+    ax_pred.plot(xf, uf, c=FEM_C, lw=2.8, alpha=0.85, label="FEM")
+    lp_pinn, = ax_pred.plot(x_plot, snaps_p_rs[0], color=PINN_C, marker='o', markersize=2.6, markerfacecolor='white', markeredgecolor=PINN_C,
                             markeredgewidth=0.65, linewidth=0, alpha=1.0, label="PINN")
-    lp_bb,   = ax_pred.plot(x_plot, snaps_b_rs[0], color='orange', marker='o', markersize=2.6, markerfacecolor='white', markeredgecolor='orange',
+    lp_bb,   = ax_pred.plot(x_plot, snaps_b_rs[0], color=BB_C, marker='o', markersize=2.6, markerfacecolor='white', markeredgecolor=BB_C,
                             markeredgewidth=0.65, linewidth=0, alpha=1.0, label="BB")
     ax_pred.set_ylabel("u(x)")
     ax_pred.legend()
@@ -159,14 +155,14 @@ def animate_joint(
     ax_loss.set_xlabel("epoch")
     ax_loss.set_ylabel("total loss")
     ax_loss.set_yscale("log")
-    ll_pinn, = ax_loss.plot([], [], c="blue", label=r"$\text{PINN} = $"+r"$\mathcal{L}_{data} + \mathit{\lambda_{1}}\mathcal{L}_{PDE} + \mathit{\lambda_{2}}\mathcal{L}_{BC}$")
-    ll_bb,   = ax_loss.plot([], [], c="orange", label=r"$\text{BB} = $"+r"$\mathcal{L}_{data}$")
+    ll_pinn, = ax_loss.plot([], [], c=PINN_C, label=r"$\text{PINN} = $"+r"$\mathcal{L}_{data} + \mathit{\lambda_{1}}\mathcal{L}_{PDE} + \mathit{\lambda_{2}}\mathcal{L}_{BC}$")
+    ll_bb,   = ax_loss.plot([], [], c=BB_C, label=r"$\text{BB} = $"+r"$\mathcal{L}_{data}$")
 
-    tip_pinn, = ax_loss.plot([], [], "o", ms=8, mfc="blue", mec="white", mew=1.5, zorder=5, label="_nolegend_")
-    tip_bb,   = ax_loss.plot([], [], "o", ms=8, mfc="orange", mec="white", mew=1.5, zorder=5, label="_nolegend_")
+    tip_pinn, = ax_loss.plot([], [], "o", ms=8, mfc=PINN_C, mec="white", mew=1.5, zorder=5, label="_nolegend_")
+    tip_bb,   = ax_loss.plot([], [], "o", ms=8, mfc=BB_C, mec="white", mew=1.5, zorder=5, label="_nolegend_")
 
-    ll_pinn_shadow, = ax_loss.plot([], [], c="blue", lw=2.0, alpha=0.25, label="_nolegend_")
-    ll_bb_shadow,   = ax_loss.plot([], [], c="orange", lw=2.0, alpha=0.25, label="_nolegend_")
+    ll_pinn_shadow, = ax_loss.plot([], [], c=PINN_C, lw=2.0, alpha=0.25, label="_nolegend_")
+    ll_bb_shadow,   = ax_loss.plot([], [], c=BB_C, lw=2.0, alpha=0.25, label="_nolegend_")
 
     ax_loss.legend()
 

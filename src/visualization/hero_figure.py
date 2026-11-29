@@ -7,16 +7,16 @@ import matplotlib
 import numpy as np
 
 matplotlib.use("Agg")  # headless-safe
-from collections import defaultdict
 from pathlib import Path
 
 import matplotlib.pyplot as plt
 
 from src.core import relative_l2
 
-# --- style (robust relative load) ---
-STYLE = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", "..", "assets", "figstyle.mplstyle"))
-if os.path.exists(STYLE): plt.style.use(STYLE)
+from src.visualization.style import MODELS, use_style
+
+use_style()
+FEM_C, PINN_C, BB_C = (MODELS[k]["color"] for k in ("fem", "pinn", "bb"))
 
 def _load_fem(csv_path):
     arr = np.loadtxt(csv_path, delimiter=",", skiprows=1)
@@ -96,18 +96,18 @@ def make_hero(in_fem, in_pinn, in_bb, ex_fem=None, ex_pinn=None, ex_bb=None,
 
     # A) In‑range
     ax = axs[0,0]
-    ax.plot(xf_in, uf_in,  c="gray", lw=2.8, alpha=0.85, label="FEM")
-    ax.plot(xp_in, up_in, color='blue', marker='o', markersize=2.6, markerfacecolor='white', markeredgecolor='blue', markeredgewidth=0.65, linewidth=0, alpha=1.0, markevery=10, label=f"PINN (rel. L2={l2p_in:.2e})")
-    ax.plot(xb_in, ub_in, color='orange', marker='o', markersize=2.6, markerfacecolor='white', markeredgecolor='orange', markeredgewidth=0.65, linewidth=0, alpha=1.0, markevery=10, label=f"BB (rel. L2={l2b_in:.2e})")
+    ax.plot(xf_in, uf_in,  c=FEM_C, lw=2.8, alpha=0.85, label="FEM")
+    ax.plot(xp_in, up_in, color=PINN_C, marker='o', markersize=2.6, markerfacecolor='white', markeredgecolor=PINN_C, markeredgewidth=0.65, linewidth=0, alpha=1.0, markevery=10, label=f"PINN (rel. L2={l2p_in:.2e})")
+    ax.plot(xb_in, ub_in, color=BB_C, marker='o', markersize=2.6, markerfacecolor='white', markeredgecolor=BB_C, markeredgewidth=0.65, linewidth=0, alpha=1.0, markevery=10, label=f"BB (rel. L2={l2b_in:.2e})")
     ax.set_xlabel("x"); ax.set_ylabel("u(x)")
     ax.set_title("Interpolation"); ax.legend()
 
     # B) Extrapolation (if provided)
     ax = axs[0,1]
     if have_ex:
-        ax.plot(xf_ex, uf_ex, c="gray", lw=2.8, alpha=0.7, label="FEM")
-        ax.plot(xp_ex, up_ex, color='blue', marker='o', markersize=2.6, markerfacecolor='white', markeredgecolor='blue', markeredgewidth=0.65, linewidth=0, alpha=1.0, markevery=10, label=f"PINN (rel. L2={l2p_ex:.2e})")
-        ax.plot(xb_ex, ub_ex, color='blue', marker='o', markersize=2.6, markerfacecolor='white', markeredgecolor='orange', markeredgewidth=0.65, linewidth=0, alpha=1.0, markevery=10, label=f"BB (rel. L2={l2b_ex:.2e})")
+        ax.plot(xf_ex, uf_ex, c=FEM_C, lw=2.8, alpha=0.7, label="FEM")
+        ax.plot(xp_ex, up_ex, color=PINN_C, marker='o', markersize=2.6, markerfacecolor='white', markeredgecolor=PINN_C, markeredgewidth=0.65, linewidth=0, alpha=1.0, markevery=10, label=f"PINN (rel. L2={l2p_ex:.2e})")
+        ax.plot(xb_ex, ub_ex, color=BB_C, marker='o', markersize=2.6, markerfacecolor='white', markeredgecolor=BB_C, markeredgewidth=0.65, linewidth=0, alpha=1.0, markevery=10, label=f"BB (rel. L2={l2b_ex:.2e})")
         ax.set_facecolor((1.0, 0.98, 0.95))
         ax.text(0.98, 0.06, "P outside BB training range", ha="right", va="bottom",
         transform=ax.transAxes, fontsize=10, alpha=0.8)
@@ -119,10 +119,10 @@ def make_hero(in_fem, in_pinn, in_bb, ex_fem=None, ex_pinn=None, ex_bb=None,
     ax = axs[1,0]
     has_any_loss = False
     if losses_p is not None and len(losses_p)>0:
-        ax.plot(np.arange(1,len(losses_p)+1), losses_p, label=r"$\text{PINN} = $"+r"$\mathcal{L}_{data} + \mathit{\lambda_{1}}\mathcal{L}_{PDE} + \mathit{\lambda_{2}}\mathcal{L}_{BC}$")
+        ax.plot(np.arange(1,len(losses_p)+1), losses_p, color=PINN_C, label=r"$\text{PINN} = $"+r"$\mathcal{L}_{data} + \mathit{\lambda_{1}}\mathcal{L}_{PDE} + \mathit{\lambda_{2}}\mathcal{L}_{BC}$")
         has_any_loss = True
     if losses_b is not None and len(losses_b)>0:
-        ax.plot(np.arange(1,len(losses_b)+1), losses_b, label=r"$\text{BB} = $"+r"$\mathcal{L}_{data}$")
+        ax.plot(np.arange(1,len(losses_b)+1), losses_b, color=BB_C, label=r"$\text{BB} = $"+r"$\mathcal{L}_{data}$")
         has_any_loss = True
     ax.set_xlabel("epoch"); ax.set_ylabel("total loss"); ax.set_yscale("log")
     ax.set_title("Training losses")
